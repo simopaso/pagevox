@@ -2,8 +2,8 @@
 # .ipa artifact. There is no Mac on the development side: the app is signed with a
 # free Apple ID on the PC when it's installed (see ios/README.md).
 #
-# "shared" tests and compiles the Kotlin code first; then the app and the pictures
-# of it (closed and open iPhone Duo) are made at the same time, on a Mac each.
+# "shared" tests and compiles the Kotlin code first, then the app is built, then
+# pictures of it are taken (closed and open iPhone Duo, on a Mac each).
 name: iOS build
 
 on:
@@ -119,7 +119,9 @@ jobs:
   # What it looks like in a simulated iPhone Duo. It never fails the build: the
   # app is the point, the pictures are a check.
   pictures:
-    needs: shared
+    # After the app, not beside it: GitHub often has one free Mac of this kind, and
+    # when the pictures took it, the app waited another half hour.
+    needs: [shared, app]
     runs-on: xcode-27
     timeout-minutes: 20
     continue-on-error: true
