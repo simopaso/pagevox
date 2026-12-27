@@ -1,17 +1,20 @@
-# Builds the iOS trial app on a GitHub-hosted Mac, unsigned, and uploads it as
+# Builds PageVox for iPhone on a GitHub-hosted Mac, unsigned, and uploads it as
 # an .ipa artifact. There is no Mac on the development side: the app is signed
 # with a free Apple ID on the PC when it's installed (see ios/README.md).
-name: iOS trial build
+name: iOS build
 
 on:
   workflow_dispatch:
   push:
     paths:
       - "ios/**"
-      - ".github/workflows/ios-trial.yml"
-      # The shared Kotlin sources and their tests live in the Android app.
+      - ".github/workflows/ios.yml"
+      # The shared Kotlin sources and their tests, the strings and the manual
+      # all live in the Android app.
       - "app/src/main/java/fi/paso/pagevox/**"
       - "app/src/test/java/fi/paso/pagevox/**"
+      - "app/src/main/res/values*/strings.xml"
+      - "app/src/main/assets/**"
 
 jobs:
   build:
@@ -52,6 +55,10 @@ jobs:
       - name: Shared code - tests on the iOS simulator, then the framework
         run: bash ./gradlew -p ios/shared iosSimulatorArm64Test assemblePageVoxCoreReleaseXCFramework --console=plain
 
+      # The interface's words, from the Android app's translations.
+      - name: Strings from the Android app
+        run: python3 ios/tools/android_strings.py
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
@@ -64,8 +71,8 @@ jobs:
         run: |
           xcodebuild -version
           xcodebuild \
-            -project PageVoxTrial.xcodeproj \
-            -scheme PageVoxTrial \
+            -project PageVox.xcodeproj \
+            -scheme PageVox \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
@@ -77,11 +84,11 @@ jobs:
         working-directory: ios
         run: |
           mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/PageVoxTrial.app Payload/
-          zip -qry PageVoxTrial.ipa Payload
+          cp -R build/Build/Products/Release-iphoneos/PageVox.app Payload/
+          zip -qry PageVox.ipa Payload
 
       - uses: actions/upload-artifact@v4
         with:
-          name: PageVoxTrial-ipa
-          path: ios/PageVoxTrial.ipa
+          name: PageVox-ipa
+          path: ios/PageVox.ipa
           retention-days: 30

@@ -1,0 +1,244 @@
+import Combine
+import SwiftUI
+
+/// What ties the page on screen to the reading: the Android app's MainViewModel
+/// and the reading half of MainScreen.
+@MainActor
+final class AppModel: ObservableObject {
+    let store: Store
+    let page = PageController()
+    let narrator: Narrator
+
+    /// Reading the page's text before Play can start: the play button's spinner.
+    @Published private(set) var busy = false
+    @Published var showLibrary = false
+    @Published var showContents = false
+    @Published var showSettings = false
+    @Published var showLog = false
+
+    private var bag = Set<AnyCancellable>()
+    /// The chapter reading moved on to, until the page on screen commits it.
+    private var following: String?
+    private var appActive = true
+
+    init() {
+        let store = Store()
+        self.store = store
+        narrator = Narrator(store: store)
+        page.onCommit = { [weak self] in self?.pageCommitted($0) }
+        page.onFinish = { [weak self] in self?.pageFinished($0) }
+        page.onTitle = { [weak self] url, title in
+            self?.store.updateTitle(url: url, title: title)
+            self?.narrator.updateTitle(title, for: url)
+        }
+        page.onTapText = { [weak self] in self?.tapped($0) }
+        page.onLog = { [weak self] in self?.narrator.note($0) }
+
+        // Follow-along: the sentence being read, highlighted on the page.
+        narrator.$index.combineLatest(narrator.$isPlaying)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _, _ in MainActor.assumeIsolated { self?.highlightCurrent() } }
+            .store(in: &bag)
+        narrator.$advancedTo.compactMap { $0 }.receive(on: DispatchQueue.main)
+            .sink { [weak self] url in MainActor.assumeIsolated { self?.follow(url) } }
+            .store(in: &bag)
+        // Forward the parts' changes, so views watching the model redraw.
+        for publisher in [store.objectWillChange.eraseToAnyPublisher(),
+                          narrator.objectWillChange.eraseToAnyPublisher(),
+                          page.objectWillChange.eraseToAnyPublisher()] {
+            publisher.receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in MainActor.assumeIsolated { self?.objectWillChange.send() } }
+                .store(in: &bag)
+        }
+        applyPageSettings()
+        page.load(store.startUrl)
+    }
+
+    // MARK: - Settings that change the page
+
+    func applyPageSettings() {
+        page.apply(readerMode: store.readerMode, forceDark: store.forceDarkWeb, zoom: store.textZoom)
+    }
+
+    func toggleReaderMode() {
+        store.readerMode.toggle()
+        applyPageSettings()
+        // The sentence set is the page as read in that mode: build it again.
+        if narrator.isReading(page.url) && !narrator.isPlaying { Task { await readShownPage(quiet: true) } }
+    }
+
+    func toggleFollowAlong() {
+        store.followAlong.toggle()
+        if store.followAlong { highlightCurrent() } else { page.clearHighlight() }
+    }
+
+    func changeTextZoom(by step: Int) {
+        store.textZoom = min(max(store.textZoom + step, minTextZoom), maxTextZoom)
+        applyPageSettings()
+    }
+
+    // MARK: - Navigation
+
+    func open(_ typed: String) {
+        let url = resolveAddressInput(typed)
+        guard !url.isEmpty else { return }
+        page.load(url)
+    }
+
+    func goHome() { page.load(store.homeOrManual) }
+
+    func goUp() {
+        if let parent = parentFolderUrl(page.url) { page.load(parent) }
+    }
+
+    var canGoUp: Bool { parentFolderUrl(page.url) != nil }
+
+    /// A link from outside: pagevox://open?url=…, or pagevox:https://….
+    func openExternal(_ link: URL) {
+        let s = link.absoluteString
+        if let c = URLComponents(url: link, resolvingAgainstBaseURL: false),
+           let target = c.queryItems?.first(where: { $0.name == "url" })?.value, isWebUrl(target) {
+            page.load(target)
+        } else if let r = s.range(of: "http"), isWebUrl(String(s[r.lowerBound...])) {
+            page.load(String(s[r.lowerBound...]))
+        }
+    }
+
+    private func pageCommitted(_ url: String) {
+        if let following, normalizeForCompare(following) == normalizeForCompare(url) {
+            // The chapter reading moved on to: it already has its sentences.
+            self.following = nil
+            store.addHistory(url: url, title: narrator.title)
+            return
+        }
+        store.addHistory(url: url, title: page.title)
+        // Leaving a page mid-read stops the reading; its place is kept.
+        if narrator.isPlaying && !narrator.isReading(url) { narrator.stop() }
+    }
+
+    private func pageFinished(_ url: String) {
+        if narrator.isReading(url) {
+            highlightCurrent()
+        } else if !narrator.isPlaying, let saved = store.page(for: url), saved.position > 0 {
+            // The place preview: a page with a saved position shows and highlights
+            // it before Play, as on Android. Same state as Play then pause.
+            Task { await readShownPage(quiet: true) }
+        }
+    }
+
+    private func follow(_ url: String) {
+        narrator.followedAdvance()
+        following = url
+        page.load(url)
+    }
+
+    // MARK: - Reading
+
+    /// The play button.
+    func togglePlay() {
+        if narrator.isPlaying { return narrator.pause() }
+        Task {
+            if !narrator.isReading(page.url) || !narrator.hasPage {
+                guard await readShownPage(quiet: false) else { return }
+            }
+            narrator.play(resume: true)
+        }
+    }
+
+    /// Reads the shown page's text into the narrator. [quiet] is the place
+    /// preview: never while reading is going on, since that would make the voice
+    /// read another page.
+    @discardableResult
+    private func readShownPage(quiet: Bool) async -> Bool {
+        guard !busy else { return false }
+        if quiet && narrator.isPlaying { return false }
+        // Text is only read from a settled, committed page.
+        var waited = 0
+        while page.navigationPending && waited < 100 {
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            waited += 1
+        }
+        busy = !quiet
+        defer { busy = false }
+        let url = page.url
+        guard let ex = await page.extractWhenSettled(), !ex.texts.isEmpty, page.url == url else {
+            if !quiet { narrator.note("No text to read on this page") }
+            return false
+        }
+        if quiet && narrator.isPlaying { return false }
+        narrator.setPage(url: url, title: page.title, extraction: ex)
+        highlightCurrent()
+        return true
+    }
+
+    /// Tap to read: from the tapped sentence. A tap that matches no sentence
+    /// does nothing; it must never fall back to the top of the page.
+    private func tapped(_ text: String) {
+        Task {
+            if !narrator.isReading(page.url) || !narrator.hasPage {
+                guard await readShownPage(quiet: false) else { return }
+            }
+            let i = findSentenceIndex(text, in: narrator.display)
+            if i >= 0 { narrator.play(from: i) }
+        }
+    }
+
+    private func highlightCurrent() {
+        guard appActive, store.followAlong, narrator.hasPage, narrator.isReading(page.url),
+              !page.navigationPending, narrator.index < narrator.display.count else { return }
+        page.highlight(narrator.display[narrator.index])
+    }
+
+    func sceneActive(_ active: Bool) {
+        appActive = active
+        if active { highlightCurrent() }
+    }
+
+    func seek(to i: Int) { narrator.seek(to: i) }
+
+    // MARK: - Bookmarks
+
+    var isBookmarked: Bool { store.isBookmarked(page.url) }
+
+    func toggleBookmark() {
+        store.toggleBookmark(url: page.url, title: readableTitle(page.title, url: page.url))
+    }
+}
+
+/// The sentence a tap landed in: the Android app's MainViewModel.findSentenceIndex.
+/// A long leading probe of the tapped text is the most unique; shorter ones
+/// still match near a sentence's end, where a long one runs into the next.
+func findSentenceIndex(_ tapped: String, in sentences: [String]) -> Int {
+    func normalize(_ s: String) -> String {
+        s.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+    }
+    let clicked = normalize(tapped)
+    guard !sentences.isEmpty, !clicked.isEmpty else { return -1 }
+    let normalized = sentences.map(normalize)
+    let probes = [48, 30, 18, 10]
+    for n in probes where clicked.count >= n {
+        let probe = String(clicked.prefix(n))
+        if let hit = normalized.firstIndex(where: { $0.range(of: probe, options: .caseInsensitive) != nil }) {
+            return hit
+        }
+    }
+    // The tapped text runs on across a sentence join.
+    var joined = ""
+    var starts: [Int] = []
+    for s in normalized {
+        starts.append(joined.count)
+        joined += s.lowercased() + " "
+    }
+    for n in probes where clicked.count >= n {
+        if let r = joined.range(of: String(clicked.prefix(n)).lowercased()) {
+            let at = joined.distance(from: joined.startIndex, to: r.lowerBound)
+            return starts.lastIndex { $0 <= at } ?? -1
+        }
+    }
+    if let whole = normalized.firstIndex(where: { $0.range(of: clicked, options: .caseInsensitive) != nil }) {
+        return whole
+    }
+    let head = String(clicked.prefix(18)).lowercased()
+    return normalized.firstIndex { $0.lowercased().hasPrefix(head) } ?? -1
+}

@@ -1,0 +1,456 @@
+import AVFoundation
+import MediaPlayer
+import PageVoxCore
+import UIKit
+import WebKit
+
+/// The page being read and the reading itself: the Android app's
+/// PlaybackDataRepository and PlaybackService in one, since an iPhone app with
+/// background audio keeps running as one process with its UI.
+///
+/// The position has one home here, [index], and is written to the page's history
+/// entry at every sentence, with the sentence's anchor (see ReadingPlace.kt), so a
+/// page that changed is found again by its text, not its number.
+@MainActor
+final class Narrator: ObservableObject {
+    @Published private(set) var pageUrl: String?
+    @Published private(set) var title = ""
+    /// Verbatim page text: what is shown, highlighted and matched against taps.
+    @Published private(set) var display: [String] = []
+    @Published private(set) var sectionStarts: [Int] = []
+    @Published private(set) var sectionTitles: [String] = []
+    @Published private(set) var index = 0
+    @Published private(set) var isPlaying = false
+    /// Reading moved on to a chapter by itself; the screen loads it to follow.
+    @Published private(set) var advancedTo: String?
+    @Published private(set) var log: [String] = []
+
+    private(set) var language: String?
+    private(set) var nextUrl: String?
+    /// The cleaned text the voice reads, at the same indices as [display].
+    private var spoken: [String] = []
+    private var durationsMs: [Int64] = []
+    private var imageUrl: String?
+    private var artwork: MPMediaItemArtwork?
+    private var pausedByInterruption = false
+    private var observers: [NSObjectProtocol] = []
+
+    private let store: Store
+    private let speech = SpeechPlayer()
+    private let chapters = ChapterLoader()
+
+    private static let clock: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
+
+    init(store: Store) {
+        self.store = store
+        speech.rate = Float(store.speechRate)
+        speech.onSentenceStart = { [weak self] i in self?.sentenceStarted(i) }
+        speech.onQueueEnd = { [weak self] in self?.pageFinished() }
+        speech.onLog = { [weak self] in self?.note($0) }
+        setUpRemoteCommands()
+        observeAudioSession()
+    }
+
+    var hasPage: Bool { !display.isEmpty }
+    var remainingMs: Int64 { remainingMs(from: index) }
+
+    func isReading(_ url: String) -> Bool {
+        pageUrl.map { normalizeForCompare($0) == normalizeForCompare(url) } ?? false
+    }
+
+    func sectionTitle(at i: Int) -> String? {
+        guard let at = sectionStarts.lastIndex(where: { $0 <= i }), at < sectionTitles.count else { return nil }
+        let t = sectionTitles[at]
+        return t.isEmpty ? nil : t
+    }
+
+    func remainingMs(from i: Int) -> Int64 {
+        guard i < durationsMs.count else { return 0 }
+        return durationsMs[max(0, i)...].reduce(0, +)
+    }
+
+    // MARK: - The page
+
+    /// Makes [url] the page being read, from its extracted blocks. Reading of
+    /// another page stops. [startAt] is where its position is, or nil to look up
+    /// its saved place in history.
+    func setPage(url: String, title: String, extraction ex: Extraction, startAt: Int? = nil) {
+        if isPlaying { stop() }
+        let n = TextCore.shared.narrate(texts: ex.texts, tags: ex.tags, language: ex.lang)
+        pageUrl = url
+        self.title = readableTitle(title, url: url)
+        display = n.display
+        spoken = n.spoken
+        sectionStarts = n.sectionStarts.map { $0.intValue }
+        sectionTitles = n.sectionTitles
+        language = ex.lang.isEmpty ? nil : ex.lang
+        nextUrl = acceptNextUrl(page: url, candidate: ex.next)
+        imageUrl = isWebUrl(ex.image) ? ex.image : nil
+        durationsMs = n.display.map(Narrator.estimateMs)
+        index = min(startAt ?? savedPlace(for: url), max(0, display.count - 1))
+        note("Page: \(display.count) sentences, \(sectionStarts.count) sections, language \(language ?? "-")")
+        loadArtwork()
+        updateNowPlaying()
+    }
+
+    func updateTitle(_ t: String, for url: String) {
+        guard isReading(url) else { return }
+        title = readableTitle(t, url: url)
+        updateNowPlaying()
+    }
+
+    /// The saved place on [url]'s history entry, found again by its text.
+    private func savedPlace(for url: String) -> Int {
+        guard let p = store.page(for: url), p.position > 0 else { return 0 }
+        return Int(TextCore.shared.locate(index: Int32(p.position), anchor: p.anchor,
+                                          sentenceCount: Int32(p.sentenceCount), sentences: display))
+    }
+
+    /// The UI followed a chapter change; nothing more to follow.
+    func followedAdvance() { advancedTo = nil }
+
+    // MARK: - Controls
+
+    /// Plays from [from], or from the current place. [resume] is the Play
+    /// button's: after a long break it starts a couple of sentences back, as on
+    /// Android. Taps, skips, the scrubber and chapters pass false.
+    func play(from: Int? = nil, resume: Bool = false) {
+        guard !spoken.isEmpty else { return }
+        activateSession()
+        var start = min(from ?? index, spoken.count - 1)
+        if resume, from == nil, let last = store.lastSpokenAt {
+            let breakMs = Int64(Date().timeIntervalSince(last) * 1000)
+            start = Int(TextCore.shared.rewind(index: Int32(start), breakMs: breakMs,
+                                               sectionStarts: sectionStarts.map { KotlinInt(int: Int32($0)) }))
+            if start != index { note("Back to \(start + 1) after a break") }
+        }
+        // Restarts the break clock for every start, explicit ones too: otherwise
+        // a tapped sentence would be rewound as well.
+        store.lastSpokenAt = Date()
+        speech.rate = Float(store.speechRate)
+        isPlaying = true
+        pausedByInterruption = false
+        if from == nil && start == index && speech.resume() {
+            note("Resumed at \(index + 1)")
+            updateNowPlaying()
+            return
+        }
+        let voice = Voices.forPage(language: language, selected: store.selectedVoice)
+        let items = spoken.indices.map { SpeechItem(text: spoken[$0], pauseBefore: sectionStarts.contains($0)) }
+        speech.start(items: items, at: start, voice: voice)
+    }
+
+    func pause() {
+        guard isPlaying else { return }
+        isPlaying = false
+        speech.pause()
+        store.lastSpokenAt = Date()
+        persist(index)
+        note("Paused at \(index + 1)")
+        updateNowPlaying()
+    }
+
+    func toggle() { isPlaying ? pause() : play(resume: true) }
+
+    func stop() {
+        if isPlaying { persist(index) }
+        isPlaying = false
+        speech.stop()
+        updateNowPlaying()
+    }
+
+    func skipSentence(_ delta: Int) {
+        guard !display.isEmpty else { return }
+        seek(to: index + delta)
+    }
+
+    /// The next or previous section; a plain sentence skip on a page without
+    /// headings, so the gesture never feels dead. Backwards from inside a section
+    /// goes to its start, as on Android.
+    func skipSection(_ forward: Bool) {
+        guard !display.isEmpty else { return }
+        if sectionStarts.isEmpty { return skipSentence(forward ? 1 : -1) }
+        if forward {
+            guard let next = sectionStarts.first(where: { $0 > index }) else { return }
+            seek(to: next)
+        } else {
+            seek(to: sectionStarts.last(where: { $0 < index }) ?? 0)
+        }
+    }
+
+    /// Moves to sentence [i]; keeps playing if it was.
+    func seek(to i: Int) {
+        guard !display.isEmpty else { return }
+        let target = min(max(i, 0), display.count - 1)
+        if isPlaying {
+            play(from: target)
+        } else {
+            speech.invalidate()
+            index = target
+            persist(target)
+            updateNowPlaying()
+        }
+    }
+
+    func setRate(_ rate: Double) {
+        store.speechRate = rate
+        speech.rate = Float(rate)
+        updateNowPlaying()
+    }
+
+    /// A new voice takes over at the current sentence.
+    func voiceChanged() {
+        if isPlaying { play(from: index) }
+    }
+
+    // MARK: - Progress
+
+    private func sentenceStarted(_ i: Int) {
+        index = i
+        persist(i)
+        updateNowPlaying()
+    }
+
+    private func persist(_ i: Int) {
+        guard let url = pageUrl, i < display.count else { return }
+        store.updateReadingPosition(url: url, index: i, sentenceCount: display.count,
+                                    remainingMs: remainingMs(from: i),
+                                    anchor: TextCore.shared.anchor(sentence: display[i]),
+                                    spokenAt: isPlaying ? Date() : nil)
+    }
+
+    /// ~150 words a minute plus a pause, as the Android app estimates.
+    private static func estimateMs(_ sentence: String) -> Int64 {
+        let words = sentence.split(whereSeparator: \.isWhitespace).count
+        return max(500, Int64(words) * 400 + 250)
+    }
+
+    // MARK: - End of page, next chapter
+
+    private func pageFinished() {
+        guard store.continueToNextFile, let url = pageUrl else { return finish() }
+        // The engine keeps running while the next chapter loads, so the app stays
+        // a playing audio app with the screen off, as the Android service keeps
+        // playWhenReady through the gap.
+        speech.idle()
+        note("End of page, looking for the next chapter")
+        let readerMode = store.readerMode
+        let language = self.language
+        let next = nextUrl
+        Task { [weak self] in
+            if isTextDocument(url) {
+                let cookies = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
+                if let file = await fetchNextTextFile(current: url, cookies: cookies) {
+                    var ex = Extraction()
+                    ex.lang = language ?? ""
+                    ex.texts = [file.text]
+                    ex.tags = [""]
+                    self?.adoptChapter(url: file.url, title: "", extraction: ex)
+                    return
+                }
+            } else if let next, let chapter = await self?.chapters.load(next, readerMode: readerMode) {
+                self?.adoptChapter(url: chapter.url, title: chapter.title, extraction: chapter.extraction)
+                return
+            }
+            self?.note("No next chapter")
+            self?.finish()
+        }
+    }
+
+    private func adoptChapter(url: String, title: String, extraction: Extraction) {
+        guard isPlaying else { return }
+        note("Next chapter: \(url)")
+        isPlaying = false
+        store.addHistory(url: url, title: readableTitle(title, url: url))
+        setPage(url: url, title: title, extraction: extraction, startAt: 0)
+        advancedTo = url
+        play(from: 0)
+    }
+
+    /// The end of the page: a finished page starts from the top next time.
+    private func finish() {
+        isPlaying = false
+        speech.stop()
+        index = 0
+        persist(0)
+        note("Finished")
+        updateNowPlaying()
+    }
+
+    // MARK: - Audio session
+
+    private func activateSession() {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            // Spoken audio with no mixing options: that is what makes this the
+            // "now playing" app, and what lets other audio pause us.
+            try session.setCategory(.playback, mode: .spokenAudio, options: [])
+            try session.setActive(true)
+        } catch {
+            note("Audio session failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func observeAudioSession() {
+        let nc = NotificationCenter.default
+        observers.append(nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil,
+                                        queue: .main) { [weak self] n in
+            let type = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)
+                .flatMap(AVAudioSession.InterruptionType.init(rawValue:))
+            let options = AVAudioSession.InterruptionOptions(
+                rawValue: n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+            SpeechPlayer.onMain { self?.interrupted(type, options) }
+        })
+        observers.append(nc.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil,
+                                        queue: .main) { [weak self] n in
+            let reason = (n.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt)
+                .flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
+            SpeechPlayer.onMain { self?.routeChanged(reason) }
+        })
+        observers.append(nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil,
+                                        queue: .main) { [weak self] _ in
+            SpeechPlayer.onMain { self?.engineReconfigured() }
+        })
+    }
+
+    /// A call, Siri, an alarm, another app's audio: iOS stops our engine. Reading
+    /// goes on afterwards only if iOS says it may and it was us that stopped.
+    private func interrupted(_ type: AVAudioSession.InterruptionType?, _ options: AVAudioSession.InterruptionOptions) {
+        switch type {
+        case .began?:
+            note("Interrupted")
+            speech.invalidate()
+            if isPlaying {
+                isPlaying = false
+                pausedByInterruption = true
+                store.lastSpokenAt = Date()
+                persist(index)
+                updateNowPlaying()
+            }
+        case .ended?:
+            note("Interruption over" + (options.contains(.shouldResume) ? ", resuming" : ""))
+            if pausedByInterruption && options.contains(.shouldResume) { play(from: index) }
+            pausedByInterruption = false
+        default:
+            break
+        }
+    }
+
+    private func routeChanged(_ reason: AVAudioSession.RouteChangeReason?) {
+        // Headphones out: stop rather than carry on through the speaker.
+        guard reason == .oldDeviceUnavailable, isPlaying else { return }
+        note("Headphones disconnected")
+        pause()
+    }
+
+    /// The output changed under the engine (headphones in, a Bluetooth device):
+    /// iOS stops it, so the sentence starts again on the new output.
+    private func engineReconfigured() {
+        note("Audio output changed")
+        speech.invalidate()
+        if isPlaying { play(from: index) }
+    }
+
+    // MARK: - Lock screen
+
+    private func setUpRemoteCommands() {
+        let c = MPRemoteCommandCenter.shared()
+        c.playCommand.addTarget(handler: Narrator.command(self) { $0.play(resume: true) })
+        c.pauseCommand.addTarget(handler: Narrator.command(self) { $0.pause() })
+        c.togglePlayPauseCommand.addTarget(handler: Narrator.command(self) { $0.toggle() })
+        // Next/previous are a section, as headphone buttons are on Android; on a
+        // page without headings, a sentence.
+        c.nextTrackCommand.addTarget(handler: Narrator.command(self) { $0.skipSection(true) })
+        c.previousTrackCommand.addTarget(handler: Narrator.command(self) { $0.skipSection(false) })
+        c.changePlaybackPositionCommand.addTarget(handler: Narrator.positionCommand(self))
+    }
+
+    nonisolated private static func command(
+        _ narrator: Narrator, _ action: @escaping @MainActor (Narrator) -> Void
+    ) -> (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus {
+        return { [weak narrator] _ in
+            SpeechPlayer.onMain { if let narrator { action(narrator) } }
+            return .success
+        }
+    }
+
+    nonisolated private static func positionCommand(
+        _ narrator: Narrator
+    ) -> (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus {
+        return { [weak narrator] event in
+            guard let e = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            let ms = Int64(e.positionTime * 1000)
+            SpeechPlayer.onMain { narrator?.seek(toMs: ms) }
+            return .success
+        }
+    }
+
+    /// The lock screen's scrubber is on the estimated timeline: find the sentence.
+    private func seek(toMs ms: Int64) {
+        var sum: Int64 = 0
+        for (i, d) in durationsMs.enumerated() {
+            if sum + d > ms { return seek(to: i) }
+            sum += d
+        }
+        seek(to: durationsMs.count - 1)
+    }
+
+    private func updateNowPlaying() {
+        let center = MPNowPlayingInfoCenter.default()
+        guard hasPage, let url = pageUrl else {
+            center.nowPlayingInfo = nil
+            return
+        }
+        let site = URL(string: url)?.host.map { String($0.trimmingPrefix("www.")) } ?? ""
+        let elapsed = durationsMs.prefix(index).reduce(0, +)
+        let total = durationsMs.reduce(0, +)
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: title,
+            // The section being read where the page has them, as the Android
+            // notification's subtitle.
+            MPMediaItemPropertyArtist: sectionTitle(at: index) ?? site,
+            MPMediaItemPropertyAlbumTitle: site,
+            MPMediaItemPropertyPlaybackDuration: Double(total) / 1000,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: Double(elapsed) / 1000,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? store.speechRate : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+        ]
+        info[MPMediaItemPropertyArtwork] = artwork ?? Narrator.appArtwork
+        center.nowPlayingInfo = info
+    }
+
+    private static let appArtwork: MPMediaItemArtwork? = {
+        guard let image = UIImage(named: "Artwork") else { return nil }
+        return Narrator.artwork(image)
+    }()
+
+    nonisolated private static func artwork(_ image: UIImage) -> MPMediaItemArtwork {
+        MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+    }
+
+    /// The page's lead image (og:image), or the app's own. http(s) only.
+    private func loadArtwork() {
+        artwork = nil
+        guard let s = imageUrl, let u = URL(string: s) else { return }
+        let page = pageUrl
+        Task { [weak self] in
+            guard let (data, _) = try? await URLSession.shared.data(from: u), data.count < 8 * 1024 * 1024,
+                  let image = UIImage(data: data) else { return }
+            guard let self, self.pageUrl == page else { return }
+            self.artwork = Narrator.artwork(image)
+            self.updateNowPlaying()
+        }
+    }
+
+    // MARK: - Diagnostics
+
+    func note(_ message: String) {
+        log.append("\(Self.clock.string(from: Date())) \(message)")
+        if log.count > 400 { log.removeFirst(log.count - 400) }
+    }
+}

@@ -1,0 +1,11 @@
+/* Strings only the iPhone app has. The rest come from the Android app's
+   strings.xml (Localizable.strings, generated at build time). */
+
+"find_in_page" = "Rechercher dans la page";
+"diagnostics" = "Diagnostic";
+"copy" = "Copier";
+"voice_premium" = "Premium";
+"voice_enhanced" = "Amélioré";
+"stop_loading" = "Arrêter";
+"reload" = "Recharger";
+"address_placeholder" = "Rechercher ou saisir une adresse";

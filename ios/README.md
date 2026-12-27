@@ -1,55 +1,74 @@
-# PageVox for iPhone — trial
+# PageVox for iPhone
 
-A small trial app, not the port. It answers three questions on a real iPhone
-before any of the Android app's logic is carried over:
+The iPhone version of PageVox: a browser that reads pages aloud, with the screen
+locked too, and with lock-screen controls. Built for one person's own phone:
+there is no App Store release, and it is installed with a free Apple ID.
 
-1. Does a page keep being read aloud with the screen locked?
-2. Does the lock screen show a player whose buttons work?
-3. Does the build-on-GitHub, install-from-Windows route work at all?
+## What is shared with the Android app
 
-It opens a page, reads it with the system voice, and keeps a log of what
-happened while the screen was off. The **Direct / Rendered** switch picks one of
-two ways of speaking, since which one survives the lock screen is not known in
-advance:
+- **The text logic and the page scripts.** `ios/shared` is a Kotlin
+  Multiplatform build that compiles the Android app's own source files, in
+  place, into a static framework (`PageVoxCore`): sentence splitting, narration
+  clean-up, the end-of-article cut, chapters in text files, saved places, the
+  rewind after a break, and the injected JavaScript for text extraction, tap
+  detection, the follow-along highlight and reader mode. Both apps read a page
+  in the same pieces. The Android unit tests of those files run on the iPhone
+  simulator in every build, since Kotlin/Native has a regex engine of its own.
+- **The words.** The interface strings are generated from the Android
+  `strings.xml` files (English, Finnish, Swedish, German, French) at build time
+  by `tools/android_strings.py`. Strings only the iPhone app has are in
+  `PageVox/<lang>.lproj/iOS.strings`.
+- **The manual**, the icon (drawn by `tools/make_icons.py` from the launcher
+  icon's shapes), and the backup file format: a backup from one app restores
+  into the other, apart from the chosen voice.
 
-- **Direct**: the system speaks the text itself (`AVSpeechSynthesizer.speak`).
-- **Rendered**: the voice is rendered into the app's own audio engine
-  (`AVSpeechSynthesizer.write`), so iOS sees an ordinary audio player. That is
-  the iPhone counterpart of the Android app's silent track.
+## What is the iPhone's own
+
+- **Speech.** `SpeechPlayer.swift` renders each sentence with
+  `AVSpeechSynthesizer.write` and plays it through the app's own audio engine,
+  a couple of sentences ahead, so there are no gaps and iOS treats the app as an
+  ordinary audio player: that is what keeps reading going with the screen
+  locked. Speed is a time stretch on the engine, applied mid-sentence.
+- **The browser**: WKWebView, with sign-in popups opened in the same view,
+  HTTP sign-in prompts, other apps' links handed to the system, downloads
+  handed to Safari, text size, find in page, and dark pages by inversion (WebKit
+  has no forced dark mode).
+- **The interface**: SwiftUI with Liquid Glass. Below 600 points wide, an
+  address bar, the page, the reading scrubber and a floating toolbar; wider (an
+  unfolded iPhone Duo, an iPad, a phone on its side), the controls move into a
+  side rail and the library or the contents open beside the page.
+
+Not carried over: becoming the system's browser for links (Apple's entitlement;
+use `pagevox://open?url=…` from a Shortcut instead), resuming from headphones
+after iOS has closed the app, and the Android app's phone-call polling (iOS
+reports calls to the app itself as an interruption).
 
 ## Building
 
-There is no Mac on the development side. `.github/workflows/ios-trial.yml`
-builds the app on a GitHub-hosted Mac whenever `ios/` changes, or from the
-Actions tab (**iOS trial build → Run workflow**). The Xcode project is generated
-from `project.yml` by XcodeGen on that machine and is not kept in git. The app is
-built unsigned; the run's artifact `PageVoxTrial-ipa` holds `PageVoxTrial.ipa`.
+There is no Mac on the development side. `.github/workflows/ios.yml` builds the
+app on GitHub's Xcode 27 machine whenever `ios/` or the shared Android sources
+change, or from the Actions tab (**iOS build → Run workflow**):
+
+1. selects the newest Xcode and checks its iOS SDK is 27.1 or later (older SDKs
+   run letterboxed on iPhone Duo);
+2. runs the shared Kotlin tests on the iPhone simulator and builds the
+   framework;
+3. generates the strings and the Xcode project (XcodeGen, from `project.yml`);
+4. builds the app unsigned and uploads `PageVox.ipa` as the run's artifact.
+
+To run the shared tests on a PC: `.\gradlew.bat -p ios\shared jvmTest`.
 
 ## Installing (Windows, free Apple ID)
 
-1. Download the artifact from the run's page, or with
-   `gh run download --name PageVoxTrial-ipa`, and unzip it.
-2. Install [Sideloadly](https://sideloadly.io/), and the iTunes and iCloud it
-   asks for. Connect the iPhone by cable and tap **Trust** on the phone.
-3. Drag `PageVoxTrial.ipa` into Sideloadly, enter your Apple ID and press
-   **Start**. Sideloadly signs it with your free account.
-4. On the iPhone, turn on **Settings → Privacy & Security → Developer Mode**
-   (it appears after the first install attempt) and restart when asked.
-5. Trust the app: **Settings → General → VPN & Device Management**, your Apple
-   ID, **Trust**.
+1. Download the `PageVox-ipa` artifact from the run's page, or with
+   `gh run download --name PageVox-ipa`, and unzip it.
+2. Drag `PageVox.ipa` into [Sideloadly](https://sideloadly.io/) with the iPhone
+   connected and unlocked, sign in with the Apple ID used for signing, and press
+   **Start**.
+3. The first time: turn on **Settings → Privacy & Security → Developer Mode**
+   and trust the Apple ID under **Settings → General → VPN & Device
+   Management**.
 
-With a free Apple ID the app stops opening after 7 days and has to be installed
-again the same way. Installing over the old copy keeps its data; deleting it
-first doesn't. A free account can have 3 such apps at a time.
-
-## What to try
-
-1. Open a long article, choose **Rendered**, press Play and lock the phone.
-   Does it keep reading, and for how long? Leave it for 5–10 minutes.
-2. Wake the screen without unlocking. Is there a player with the page's title?
-   Do pause, play and the skip buttons work?
-3. The same with **Direct**.
-4. AirPods or other headphones: do their buttons pause and resume?
-5. A call or Siri while it reads: does it stop, and does it go on afterwards?
-6. Open the log (the list icon next to the address), press **Copy**, and paste
-   it into the chat.
+A free Apple ID's signature lasts 7 days; install the same file again before
+then. Installing over the old copy keeps the library and positions; deleting the
+app first doesn't (use **Settings → Back up to a file** to be safe).
