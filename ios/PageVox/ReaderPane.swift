@@ -52,7 +52,7 @@ private struct ReadingText: View {
         if !n.hasPage || !n.isReading(model.page.url) {
             VStack(spacing: 12) {
                 if model.busy || model.page.isLoading { ProgressView() }
-                Text(L("contents_nothing_loaded"))
+                Text(I("pane_text_empty"))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }

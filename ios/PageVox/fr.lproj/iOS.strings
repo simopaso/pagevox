@@ -12,6 +12,7 @@
 "voice_automatic_detail" = "La meilleure voix installée pour la langue de chaque page";
 "voices_hint" = "Les voix fournies avec l’iPhone sont médiocres. De meilleures voix peuvent être téléchargées dans les Réglages de l’iPhone : Accessibilité, puis les réglages du contenu énoncé, puis Voix. Choisissez une voix et téléchargez sa version améliorée ou premium. PageVox utilise ensuite la meilleure voix installée.";
 "pane_text" = "Texte";
+"pane_text_empty" = "Le texte de la page apparaît ici une fois la page chargée.";
 "pane_toggle" = "Afficher ou masquer le second volet";
 "intent_continue" = "Reprendre la lecture";
 "intent_continue_about" = "Reprend là où vous vous êtes arrêté.";

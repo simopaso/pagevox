@@ -25,8 +25,12 @@ final class AppModel: ObservableObject {
     @Published var paneHidden = false
     /// The wide, two-sided layout is on screen (an open iPhone Duo, an iPad).
     private(set) var isWide = false
-    /// A page opened by "Read page in PageVox": read aloud as soon as it has loaded.
-    private var readWhenLoaded: String?
+    private var lastLayout = ""
+    /// A page opened by "Read page aloud": read as soon as it has loaded. With the
+    /// address that was showing when it was asked for, since the page that arrives
+    /// can have another address than the one asked for (http to https, a phone
+    /// version of the site), and all that is certain is that it isn't the old one.
+    private var readWhenLoaded: (url: String, from: String, at: Date)?
 
     private var bag = Set<AnyCancellable>()
     /// The chapter reading moved on to, until the page on screen commits it.
@@ -153,11 +157,14 @@ final class AppModel: ObservableObject {
     }
 
     private func pageFinished(_ url: String) {
-        if narrator.isReading(url) {
-            highlightCurrent()
-        } else if let wanted = readWhenLoaded, normalizeForCompare(wanted) == normalizeForCompare(url) {
+        // First, since the page asked for can be one the narrator already holds.
+        if let wanted = readWhenLoaded, Date().timeIntervalSince(wanted.at) < 90,
+           normalizeForCompare(wanted.url) == normalizeForCompare(url)
+            || normalizeForCompare(wanted.from) != normalizeForCompare(url) {
             readWhenLoaded = nil
             Task { await startReading() }
+        } else if narrator.isReading(url) {
+            highlightCurrent()
         } else if !narrator.isPlaying, wantsTextNow(of: url) {
             // The place preview: a page with a saved position shows and highlights
             // it before Play, as on Android. Same state as Play then pause. The
@@ -174,8 +181,21 @@ final class AppModel: ObservableObject {
     /// The layout changed between one-sided and two-sided (the phone was opened or
     /// closed, or the side was hidden or shown). Opened on a page that hasn't been
     /// read yet, the text side would be empty: read it now.
-    func layoutChanged(wide: Bool) {
+    func layoutChanged(wide: Bool, screen: CGSize) {
         isWide = wide
+        // In Settings' diagnostics: which layout a pose of the phone gets, and why.
+        let seen = "Screen \(Int(screen.width)) x \(Int(screen.height)): \(wide ? "two sides" : "one side")"
+        if seen != lastLayout {
+            lastLayout = seen
+            narrator.note(seen)
+        }
+        // What was a sheet on the closed phone is a tab of the second side.
+        if wide, showLibrary || showContents {
+            paneTab = showLibrary ? .library : .contents
+            paneHidden = false
+            showLibrary = false
+            showContents = false
+        }
         guard wide, !paneHidden, !narrator.isPlaying, !page.url.isEmpty, !page.isLoading,
               !narrator.isReading(page.url) || !narrator.hasPage else { return }
         Task { await readShownPage(quiet: true) }
@@ -191,7 +211,7 @@ final class AppModel: ObservableObject {
             return
         }
         if narrator.isPlaying { narrator.stop() }
-        readWhenLoaded = url
+        readWhenLoaded = (url, page.url, Date())
         page.load(url)
     }
 
@@ -225,9 +245,27 @@ final class AppModel: ObservableObject {
         }
         if !narrator.isReading(page.url) || !narrator.hasPage {
             guard await readShownPage(quiet: false) else { return false }
+        } else {
+            await rereadIfGrown()
         }
         narrator.play(resume: true)
         return true
+    }
+
+    /// Before Play on a page whose text was read earlier (the place preview, or the
+    /// text side of the two-sided layout, both right after loading): if the page
+    /// now holds clearly more text, read it again. A page can pass for settled
+    /// while its scripts have yet to put most of it in place, and Play would then
+    /// read the stub for good. The place is kept: it is saved with its sentence's
+    /// text and found again by it.
+    private func rereadIfGrown() async {
+        let url = page.url
+        guard !page.navigationPending, !busy, let now = await page.extractNow(),
+              page.url == url, narrator.isReading(url), !narrator.isPlaying,
+              now.chars > narrator.sourceChars + narrator.sourceChars / 5 + 200 else { return }
+        narrator.note("The page has more text than when it was read (\(narrator.sourceChars) to \(now.chars) characters): read again")
+        narrator.setPage(url: url, title: page.title, extraction: now)
+        highlightCurrent()
     }
 
     /// Reads the shown page's text into the narrator. [quiet] is the place

@@ -219,6 +219,11 @@ final class PageController: NSObject, ObservableObject {
         }
     }
 
+    /// The page's text as it is this moment, without waiting for it to settle.
+    func extractNow() async -> Extraction? {
+        await PageScripting.extract(webView, readerMode: readerMode)
+    }
+
     private func run(_ script: String) {
         webView.evaluateJavaScript(script, completionHandler: nil)
     }

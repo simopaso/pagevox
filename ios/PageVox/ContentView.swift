@@ -3,7 +3,14 @@ import SwiftUI
 /// From this width (an open iPhone Duo, an iPad) the layout has two sides: the page,
 /// and beside it the text being read, the contents or the library. The Android app's
 /// breakpoint.
+///
+/// Measured on the whole screen, not on what is left inside the safe area: an open
+/// iPhone Duo is 669 points across its short side, and the status bar's column takes
+/// some 60 to 70 of them, which lands on either side of 600. The height keeps a
+/// closed phone on its side (678 by 466) one-sided: two halves of that are too
+/// small for a page.
 private let wideLayoutWidth: CGFloat = 600
+private let wideLayoutHeight: CGFloat = 520
 
 /// The controls are one system toolbar, never a bar drawn by hand: on iPhone Duo
 /// the status bar is a column at the side of the screen, and iOS stacks a
@@ -16,7 +23,10 @@ struct ContentView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let wide = geo.size.width >= wideLayoutWidth
+            let screen = CGSize(
+                width: geo.size.width + geo.safeAreaInsets.leading + geo.safeAreaInsets.trailing,
+                height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom)
+            let wide = screen.width >= wideLayoutWidth && screen.height >= wideLayoutHeight
             NavigationStack {
                 Group {
                     if wide && !model.paneHidden {
@@ -50,9 +60,12 @@ struct ContentView: View {
                     .presentationDetents([.large])
                     .preferredColorScheme(model.page.systemScheme)
             }
-            .onAppear { model.layoutChanged(wide: wide) }
-            .onChange(of: wide) { _, now in model.layoutChanged(wide: now) }
-            .onChange(of: model.paneHidden) { _, _ in model.layoutChanged(wide: wide) }
+            .onAppear { model.layoutChanged(wide: wide, screen: screen) }
+            .onChange(of: screen) { _, now in
+                model.layoutChanged(wide: now.width >= wideLayoutWidth && now.height >= wideLayoutHeight,
+                                    screen: now)
+            }
+            .onChange(of: model.paneHidden) { _, _ in model.layoutChanged(wide: wide, screen: screen) }
         }
         .sheet(isPresented: $model.showSettings) {
             NavigationStack { SettingsView() }.preferredColorScheme(model.page.systemScheme)

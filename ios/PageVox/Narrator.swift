@@ -56,6 +56,8 @@ final class Narrator: ObservableObject {
     }
 
     var hasPage: Bool { !display.isEmpty }
+    /// How much text the page held when it was read; see AppModel.rereadIfGrown.
+    private(set) var sourceChars = 0
     var remainingMs: Int64 { remainingMs(from: index) }
 
     func isReading(_ url: String) -> Bool {
@@ -91,6 +93,7 @@ final class Narrator: ObservableObject {
         nextUrl = acceptNextUrl(page: url, candidate: ex.next)
         imageUrl = isWebUrl(ex.image) ? ex.image : nil
         durationsMs = n.display.map(Narrator.estimateMs)
+        sourceChars = ex.chars
         index = min(startAt ?? savedPlace(for: url), max(0, display.count - 1))
         note("Page: \(display.count) sentences, \(sectionStarts.count) sections, language \(language ?? "-")")
         loadArtwork()

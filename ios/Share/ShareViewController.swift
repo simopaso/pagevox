@@ -60,21 +60,29 @@ final class ShareViewController: UIViewController {
         typealias Completion = @convention(block) (Bool) -> Void
         typealias Open = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, Completion?) -> Void
         let selector = NSSelectorFromString("openURL:options:completionHandler:")
+        var app: NSObject?
         var responder: UIResponder? = self
-        while let r = responder {
-            if r is UIApplication, r.responds(to: selector), let imp = r.method(for: selector) {
-                let open = unsafeBitCast(imp, to: Open.self)
-                let completion: Completion = { [weak self] ok in
-                    DispatchQueue.main.async {
-                        if ok { self?.done() } else { self?.fail() }
-                    }
-                }
-                open(r, selector, link as NSURL, NSDictionary(), completion)
-                return
-            }
+        while let r = responder, app == nil {
+            if r is UIApplication { app = r }
             responder = r.next
         }
-        fail()
+        // Not in the chain (the sheet is hosted by another process on some
+        // versions): the extension's own application object, also by name.
+        if app == nil {
+            let shared = NSSelectorFromString("sharedApplication")
+            let type = UIApplication.self as AnyObject
+            if type.responds(to: shared), let found = type.perform(shared)?.takeUnretainedValue() {
+                app = found as? NSObject
+            }
+        }
+        guard let app, app.responds(to: selector), let imp = app.method(for: selector) else { return fail() }
+        let open = unsafeBitCast(imp, to: Open.self)
+        let completion: Completion = { [weak self] ok in
+            DispatchQueue.main.async {
+                if ok { self?.done() } else { self?.fail() }
+            }
+        }
+        open(app, selector, link as NSURL, NSDictionary(), completion)
     }
 
     private func done() {

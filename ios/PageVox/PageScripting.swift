@@ -45,14 +45,18 @@ enum PageScripting {
             let ex = await extract(webView, readerMode: readerMode) ?? Extraction()
             let age = (await evaluate(webView, "performance.now()") as? Double) ?? .greatestFiniteMagnitude
             guard isActive() else { return nil }
+            let arranging = (await evaluate(webView, stillArrangingScript) as? Bool) ?? false
+            guard isActive() else { return nil }
             let chars = ex.chars
-            agreeing = chars > 0 && chars == lastChars ? agreeing + 1 : 0
+            agreeing = chars > 0 && chars == lastChars && !arranging ? agreeing + 1 : 0
             lastChars = chars
             let elapsed = Date().timeIntervalSince(started) * 1000
             let mature = age >= 1500
             let settled: Bool
             if elapsed >= 10_000 {
                 settled = true
+            } else if arranging {
+                settled = false
             } else if !webView.isLoading && webView.estimatedProgress >= 1 {
                 settled = (agreeing >= 1 && mature) || (chars == 0 && elapsed >= 3000)
             } else {
@@ -64,6 +68,26 @@ enum PageScripting {
             try? await Task.sleep(nanoseconds: 350_000_000)
         }
     }
+
+    /// True while a page is known to be still putting its text in place, however
+    /// loaded and unchanging it looks. Mobile Wikipedia (any MediaWiki site in its
+    /// phone skin) hides every section with a style rule until its own script has
+    /// run, and only then folds them in the way the page script can open. Read in
+    /// between, such a page is its introduction and a row of headings: two readings
+    /// agree on that, and the settling rule above is satisfied. On a slow start that
+    /// is what was read: 31 sentences of an article of several hundred.
+    private static let stillArrangingScript = """
+    (function() {
+        try {
+            if (window.mw && mw.loader && mw.loader.getState && mw.config && mw.config.get('skin') === 'minerva') {
+                var s = mw.loader.getState('mobile.init');
+                return s === 'loading' || s === 'loaded' || s === 'executing' ||
+                    (s === 'registered' && performance.now() < 4000);
+            }
+        } catch (e) {}
+        return false;
+    })()
+    """
 
     /// [sentence] as a JSON string literal, for highlightScript.
     static func jsonLiteral(_ s: String) -> String {

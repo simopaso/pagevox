@@ -12,6 +12,7 @@
 "voice_automatic_detail" = "Paras asennettu ääni kunkin sivun kielelle";
 "voices_hint" = "iPhonen mukana tulevat äänet ovat heikkoja. Parempia voi ladata iPhonen Asetuksista: Käyttöapu, sitten puhutun sisällön asetukset, sitten Äänet. Valitse ääni ja lataa siitä parannettu tai premium-versio. PageVox käyttää sen jälkeen parasta asennettua ääntä.";
 "pane_text" = "Teksti";
+"pane_text_empty" = "Sivun teksti näkyy tässä, kun sivu on latautunut.";
 "pane_toggle" = "Näytä tai piilota toinen puoli";
 "intent_continue" = "Jatka lukemista";
 "intent_continue_about" = "Jatkaa siitä, mihin jäit.";

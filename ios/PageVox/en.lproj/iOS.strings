@@ -12,6 +12,7 @@
 "voice_automatic_detail" = "The best installed voice for each page's language";
 "voices_hint" = "The voices that come with the iPhone are poor. Better ones can be downloaded in the iPhone's Settings app: Accessibility, then Read & Speak (Spoken Content), then Voices. Choose a voice and download its Enhanced or Premium version. PageVox then uses the best one installed.";
 "pane_text" = "Text";
+"pane_text_empty" = "The page's text appears here once the page has loaded.";
 "pane_toggle" = "Show or hide the second side";
 "intent_continue" = "Continue reading";
 "intent_continue_about" = "Reads on from where you stopped.";
