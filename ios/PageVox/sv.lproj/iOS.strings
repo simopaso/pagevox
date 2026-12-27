@@ -9,3 +9,5 @@
 "stop_loading" = "Stoppa";
 "reload" = "Läs in igen";
 "address_placeholder" = "Sök eller ange adress";
+"voice_automatic_detail" = "Den bästa installerade rösten för varje sidas språk";
+"voices_hint" = "Rösterna som följer med iPhone är dåliga. Bättre röster kan hämtas i iPhones Inställningar: Hjälpmedel, sedan inställningarna för talat innehåll, sedan Röster. Välj en röst och hämta dess förbättrade version eller premiumversion. PageVox använder sedan den bästa installerade rösten.";

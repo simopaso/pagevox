@@ -148,9 +148,11 @@ struct BackupDocument: FileDocument {
     }
 }
 
-/// System default, or one voice. Voices are grouped by language, the interface
-/// language's first; higher-quality ones are marked. More voices can be
-/// downloaded in iOS Settings → Accessibility → Spoken Content → Voices.
+/// Automatic (the best installed voice for each page's language), or one voice.
+/// Voices are grouped by language, the interface language's first, and within a
+/// language the best first: the small ones that come with the phone are poor, and
+/// the good ones have to be downloaded in the iPhone's Settings, which the footer
+/// says. An app can't open that page or download a voice itself.
 private struct VoicePicker: View {
     @EnvironmentObject private var model: AppModel
 
@@ -164,11 +166,13 @@ private struct VoicePicker: View {
         }
         List {
             Section {
-                row(id: "", name: L("settings_voice_system_default"), detail: nil)
+                row(id: "", name: L("settings_voice_system_default"), detail: I("voice_automatic_detail"))
+            } footer: {
+                Text(I("voices_hint"))
             }
             ForEach(languages, id: \.self) { lang in
                 Section(displayName(lang)) {
-                    ForEach(groups[lang]!.sorted { $0.name < $1.name }, id: \.identifier) { v in
+                    ForEach(groups[lang]!.sorted { (Voices.rank($1), $0.name) < (Voices.rank($0), $1.name) }, id: \.identifier) { v in
                         row(id: v.identifier, name: v.name, detail: quality(v))
                     }
                 }

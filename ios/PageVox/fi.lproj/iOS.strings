@@ -9,3 +9,5 @@
 "stop_loading" = "Pysäytä";
 "reload" = "Lataa uudelleen";
 "address_placeholder" = "Hae tai kirjoita osoite";
+"voice_automatic_detail" = "Paras asennettu ääni kunkin sivun kielelle";
+"voices_hint" = "iPhonen mukana tulevat äänet ovat heikkoja. Parempia voi ladata iPhonen Asetuksista: Käyttöapu, sitten puhutun sisällön asetukset, sitten Äänet. Valitse ääni ja lataa siitä parannettu tai premium-versio. PageVox käyttää sen jälkeen parasta asennettua ääntä.";

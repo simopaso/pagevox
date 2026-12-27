@@ -9,3 +9,5 @@
 "stop_loading" = "Stop";
 "reload" = "Reload";
 "address_placeholder" = "Search or type an address";
+"voice_automatic_detail" = "The best installed voice for each page's language";
+"voices_hint" = "The voices that come with the iPhone are poor. Better ones can be downloaded in the iPhone's Settings app: Accessibility, then Read & Speak (Spoken Content), then Voices. Choose a voice and download its Enhanced or Premium version. PageVox then uses the best one installed.";

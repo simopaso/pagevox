@@ -9,3 +9,5 @@
 "stop_loading" = "Stopp";
 "reload" = "Neu laden";
 "address_placeholder" = "Suchen oder Adresse eingeben";
+"voice_automatic_detail" = "Die beste installierte Stimme für die Sprache jeder Seite";
+"voices_hint" = "Die mit dem iPhone gelieferten Stimmen sind schwach. Bessere lassen sich in den Einstellungen des iPhones laden: Bedienungshilfen, dann die Einstellungen für gesprochene Inhalte, dann Stimmen. Wähle eine Stimme und lade ihre erweiterte oder Premium-Version. PageVox verwendet danach die beste installierte Stimme.";

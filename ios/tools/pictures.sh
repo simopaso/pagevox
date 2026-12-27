@@ -65,5 +65,15 @@ shot "$WAY-dark-library" -lastUrl "" -show library
 xcrun simctl ui "$DUO" appearance light
 shot "$WAY-light-manual" -lastUrl "" -prepare YES
 screencapture -x "$OUT/$WAY-desktop.png"
-xcrun simctl spawn "$DUO" log show --last 4m --style compact --predicate 'eventMessage CONTAINS "PVCOLORS"' 2>/dev/null | grep -o "PVCOLORS.*" | uniq -c
+applog() { cat "$(xcrun simctl get_app_container "$DUO" $APP data)/Documents/pvlog.txt" 2>&1 | tail -${1:-80}; }
+echo "--- colours"; applog | grep colors | cut -c8- | sort | uniq -c
+
+# Does reading go on? The manual, read aloud for 50 seconds: every sentence that
+# starts is in the app's log. Nobody hears it; what counts is that it gets far past
+# the three sentences that are rendered before the first one has been spoken.
+if [ "$WAY" = Closed ]; then
+  xcrun simctl launch --terminate-running-process "$DUO" $APP -lastUrl "" -play YES > /dev/null
+  sleep 50
+  echo "--- reading"; applog 60 | grep -v colors
+fi
 ls -la "$OUT"

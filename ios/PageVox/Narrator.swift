@@ -140,6 +140,7 @@ final class Narrator: ObservableObject {
             return
         }
         let voice = Voices.forPage(language: language, selected: store.selectedVoice)
+        note("Voice: \(voice?.name ?? "default") (\(voice?.language ?? "-"), quality \(voice.map(Voices.rank) ?? 0)), speed \(store.speechRate)")
         let items = spoken.indices.map { SpeechItem(text: spoken[$0], pauseBefore: sectionStarts.contains($0)) }
         speech.start(items: items, at: start, voice: voice)
     }
@@ -210,6 +211,7 @@ final class Narrator: ObservableObject {
     // MARK: - Progress
 
     private func sentenceStarted(_ i: Int) {
+        DebugLog.write("sentence \(i + 1)")
         index = i
         persist(i)
         updateNowPlaying()
@@ -450,7 +452,37 @@ final class Narrator: ObservableObject {
     // MARK: - Diagnostics
 
     func note(_ message: String) {
+        DebugLog.write(message)
         log.append("\(Self.clock.string(from: Date())) \(message)")
         if log.count > 400 { log.removeFirst(log.count - 400) }
+    }
+}
+
+/// For the reading test in the simulator (ios/tools/pictures.sh): what happened,
+/// in a file the build machine can read out of the app's folder. Debug builds only.
+enum DebugLog {
+    #if DEBUG
+    private static let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("pvlog.txt")
+    private static let started = Date()
+    #endif
+
+    static func write(_ line: String) {
+        #if DEBUG
+        let text = String(format: "%6.2f %@\n", Date().timeIntervalSince(started), line)
+        if let handle = try? FileHandle(forWritingTo: url) {
+            handle.seekToEndOfFile()
+            handle.write(Data(text.utf8))
+            try? handle.close()
+        } else {
+            try? Data(text.utf8).write(to: url)
+        }
+        #endif
+    }
+
+    static func reset() {
+        #if DEBUG
+        try? FileManager.default.removeItem(at: url)
+        #endif
     }
 }

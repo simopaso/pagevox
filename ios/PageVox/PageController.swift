@@ -164,8 +164,8 @@ final class PageController: NSObject, ObservableObject {
         if pageColor != color { pageColor = color }
         let scheme: ColorScheme = 0.299 * r + 0.587 * g + 0.114 * b < 0.5 ? .dark : .light
         #if DEBUG
-        NSLog("PVCOLORS phone=%ld scene=%ld page=%.2f,%.2f,%.2f inverted=%d", style.rawValue,
-              scene.traitCollection.userInterfaceStyle.rawValue, r, g, b, inverted ? 1 : 0)
+        DebugLog.write("colors phone=\(style.rawValue) scene=\(scene.traitCollection.userInterfaceStyle.rawValue) "
+                       + "page=\(r),\(g),\(b) inverted=\(inverted)")
         #endif
         if chromeScheme != scheme { chromeScheme = scheme }
     }

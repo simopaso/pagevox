@@ -190,7 +190,11 @@ final class Store: ObservableObject {
         if let v = s["lastUrl"] as? String { lastUrl = v }
         if let v = s["forceDarkWeb"] as? Bool { forceDarkWeb = v }
         if let v = (s["textZoom"] as? NSNumber)?.intValue { textZoom = min(max(v, minTextZoom), maxTextZoom) }
-        if let v = (s["speechRate"] as? NSNumber)?.doubleValue { speechRate = min(max(v, 0.5), 3.0) }
+        if let v = (s["speechRate"] as? NSNumber)?.doubleValue {
+            // Android stores a Float, so 0.8 arrives as 0.800000011920929, which
+            // none of the speed menu's choices would match.
+            speechRate = (min(max(v, 0.5), 3.0) * 100).rounded() / 100
+        }
         if let v = s["readerMode"] as? Bool { readerMode = v }
         if let v = s["followAlong"] as? Bool { followAlong = v }
         if let v = s["continueToNextFile"] as? Bool { continueToNextFile = v }

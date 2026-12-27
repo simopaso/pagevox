@@ -38,6 +38,9 @@ func parentFolderUrl(_ url: String) -> String? {
 /// The same page for reading-position purposes: http/https, host case, trailing
 /// slash and fragment don't count.
 func normalizeForCompare(_ url: String) -> String {
+    // The manual is one page, wherever it is: its address changes with every
+    // install, and an Android backup has it at file:///android_asset.
+    if isManualUrl(url) { return "manual" }
     guard let c = URLComponents(string: url) else { return url }
     var scheme = (c.scheme ?? "").lowercased()
     if scheme == "http" { scheme = "https" }

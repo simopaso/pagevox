@@ -55,6 +55,13 @@ final class AppModel: ObservableObject {
         #if DEBUG
         // For the pictures (ios/tools/pictures.sh): "-show library", "-prepare YES".
         let demo = UserDefaults.standard
+        DebugLog.reset()
+        if demo.bool(forKey: "play") {
+            Task {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                if await readShownPage(quiet: false) { narrator.play() }
+            }
+        }
         switch demo.string(forKey: "show") {
         case "library": showLibrary = true
         case "contents": showContents = true
