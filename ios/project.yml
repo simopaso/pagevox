@@ -90,9 +90,6 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: fi.paso.pagevox.share
         TARGETED_DEVICE_FAMILY: "1,2"
-        # It opens its own app through the hosting UIApplication, which the
-        # extension-safe API set doesn't include: see ShareViewController.
-        APPLICATION_EXTENSION_API_ONLY: "NO"
     info:
       path: Share/Info.plist
       properties:

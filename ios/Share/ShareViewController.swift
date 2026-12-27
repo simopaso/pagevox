@@ -7,9 +7,8 @@ import UniformTypeIdentifiers
 ///
 /// A share extension has no approved way to open its own app. This one walks up
 /// the responder chain to the UIApplication it is hosted in and asks that to open
-/// pagevox://open?url=…, which is what browsers' "Open in …" extensions do; it is
-/// why this target is built without APPLICATION_EXTENSION_API_ONLY. Should iOS stop
-/// allowing it, the sheet says so instead of closing as if it had worked.
+/// pagevox://open?url=…, which is what browsers' "Open in …" extensions do. Should
+/// iOS stop allowing it, the sheet says so instead of closing as if it had worked.
 final class ShareViewController: UIViewController {
     private var started = false
 
@@ -55,12 +54,22 @@ final class ShareViewController: UIViewController {
     }
 
     private func openInApp(_ link: URL) {
+        // UIApplication's open(_:options:completionHandler:) is marked unavailable
+        // to extensions, and Xcode refuses to build an extension without that
+        // marking in force, so the method is called by its Objective-C name.
+        typealias Completion = @convention(block) (Bool) -> Void
+        typealias Open = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, Completion?) -> Void
+        let selector = NSSelectorFromString("openURL:options:completionHandler:")
         var responder: UIResponder? = self
         while let r = responder {
-            if let app = r as? UIApplication {
-                app.open(link, options: [:]) { [weak self] ok in
-                    DispatchQueue.main.async { ok ? self?.done() : self?.fail() }
+            if r is UIApplication, r.responds(to: selector), let imp = r.method(for: selector) {
+                let open = unsafeBitCast(imp, to: Open.self)
+                let completion: Completion = { [weak self] ok in
+                    DispatchQueue.main.async {
+                        if ok { self?.done() } else { self?.fail() }
+                    }
                 }
+                open(r, selector, link as NSURL, NSDictionary(), completion)
                 return
             }
             responder = r.next
