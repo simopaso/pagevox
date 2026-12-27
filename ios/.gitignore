@@ -3,3 +3,5 @@
 build/
 Payload/
 *.ipa
+.gradle/
+.kotlin/

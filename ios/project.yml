@@ -21,6 +21,11 @@ targets:
     type: application
     platform: iOS
     sources: [PageVoxTrial]
+    dependencies:
+      # The Android app's text logic, built by ios/shared before this project.
+      # Static, so there is nothing to embed.
+      - framework: shared/build/XCFrameworks/release/PageVoxCore.xcframework
+        embed: false
     scheme: {}
     settings:
       base:

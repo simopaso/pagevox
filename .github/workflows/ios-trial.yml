@@ -9,6 +9,9 @@ on:
     paths:
       - "ios/**"
       - ".github/workflows/ios-trial.yml"
+      # The shared Kotlin sources and their tests live in the Android app.
+      - "app/src/main/java/fi/paso/pagevox/**"
+      - "app/src/test/java/fi/paso/pagevox/**"
 
 jobs:
   build:
@@ -34,6 +37,20 @@ jobs:
             echo "::error::iOS SDK $sdk is older than 27.1: the app would run letterboxed on iPhone Duo"
             exit 1
           fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # The Android app's text logic and page scripts, compiled for iOS (see
+      # ios/shared/build.gradle.kts). Its unit tests run on the iPhone simulator
+      # first: Kotlin/Native has its own regex engine, and the narration rules
+      # are mostly regexes.
+      - name: Shared code - tests on the iOS simulator, then the framework
+        run: bash ./gradlew -p ios/shared iosSimulatorArm64Test assemblePageVoxCoreReleaseXCFramework --console=plain
 
       - name: Install XcodeGen
         run: brew install xcodegen

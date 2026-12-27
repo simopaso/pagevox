@@ -1,5 +1,5 @@
 import Foundation
-import NaturalLanguage
+import PageVoxCore
 
 /// What the extraction script returns: each readable block's text, the tag it came
 /// from (h1–h6 are headings), and the page's declared language.
@@ -58,25 +58,12 @@ enum PageText {
     })();
     """#
 
-    /// Splits blocks into sentences with the system's own sentence tokenizer. A
-    /// heading stays one piece, as on Android. Good enough to test playback; the
-    /// port would use the shared Kotlin splitter so sentence numbers match.
+    /// The page's sentences as the Android app builds them, from the shared
+    /// Kotlin code: narration clean-up, end-matter cut and text-file chapters
+    /// included. What is spoken is the cleaned form.
     static func sentences(of extraction: Extraction) -> [String] {
-        var out: [String] = []
-        for (i, text) in extraction.texts.enumerated() {
-            let tag = i < extraction.tags.count ? extraction.tags[i] : ""
-            if tag.count == 2, tag.hasPrefix("h") {
-                out.append(text)
-                continue
-            }
-            let tokenizer = NLTokenizer(unit: .sentence)
-            tokenizer.string = text
-            tokenizer.enumerateTokens(in: text.startIndex..<text.endIndex) { range, _ in
-                let s = text[range].trimmingCharacters(in: .whitespacesAndNewlines)
-                if !s.isEmpty { out.append(s) }
-                return true
-            }
-        }
-        return out
+        let n = TextCore.shared.narrate(texts: extraction.texts, tags: extraction.tags,
+                                        language: extraction.lang)
+        return n.spoken
     }
 }
