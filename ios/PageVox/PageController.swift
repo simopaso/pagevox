@@ -24,6 +24,12 @@ final class PageController: NSObject, ObservableObject {
     /// old page is still the one on screen, and its text must not be read as the
     /// new one's (the Android app's navigationPending).
     @Published private(set) var navigationPending = false
+    /// The page's background, continued to the edges of the screen.
+    @Published private(set) var pageColor = Color(uiColor: .systemBackground)
+    /// Light or dark for what lies on [pageColor]; nil until a page is showing.
+    @Published private(set) var chromeScheme: ColorScheme?
+    /// The phone's own setting, for the sheets and for the page itself.
+    @Published private(set) var systemScheme: ColorScheme?
 
     /// The page under the finger, from the tapped character on.
     var onTapText: ((String) -> Void)?
@@ -36,6 +42,8 @@ final class PageController: NSObject, ObservableObject {
     private var bag = Set<AnyCancellable>()
     private var readerMode = false
     private var forceDark = false
+    /// The dark style is on and has inverted this page.
+    private var inverted = false
     private var crashes: [Date] = []
 
     override init() {
@@ -71,6 +79,9 @@ final class PageController: NSObject, ObservableObject {
                     if let t, !t.isEmpty { self.onTitle?(self.url, t) }
                 }
             }
+            .store(in: &bag)
+        webView.publisher(for: \.underPageBackgroundColor).receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.updateColors() } }
             .store(in: &bag)
         webView.publisher(for: \.canGoBack).receive(on: DispatchQueue.main)
             .sink { [weak self] v in MainActor.assumeIsolated { self?.canGoBack = v } }
@@ -122,24 +133,62 @@ final class PageController: NSObject, ObservableObject {
     private func applyStyles() {
         let core = TextCore.shared
         run(readerMode ? core.applyReaderScript : core.removeReaderScript)
-        run(forceDark ? PageController.darkOn : PageController.darkOff)
+        webView.evaluateJavaScript(forceDark ? PageController.darkOn : PageController.darkOff) { [weak self] result, _ in
+            self?.inverted = result as? Bool ?? false
+            self?.updateColors()
+        }
+    }
+
+    /// Takes the page's background for the rest of the screen, and light or dark
+    /// for the clock and buttons on it from how bright it is.
+    ///
+    /// That overrides the window's appearance, which a page would see as the
+    /// phone's setting (prefers-color-scheme): a white page would turn the window
+    /// light, and a page that adapts would then never be dark again. So the web view
+    /// is pinned to the phone's real setting, read from the scene, which the
+    /// window's override doesn't reach.
+    func updateColors() {
+        guard let scene = webView.window?.windowScene else { return }
+        let style = scene.traitCollection.userInterfaceStyle
+        if webView.overrideUserInterfaceStyle != style { webView.overrideUserInterfaceStyle = style }
+        let system: ColorScheme = style == .dark ? .dark : .light
+        if systemScheme != system { systemScheme = system }
+        guard webView.url != nil else { return }
+        let base = (webView.underPageBackgroundColor ?? .systemBackground)
+            .resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
+        var (r, g, b, a): (CGFloat, CGFloat, CGFloat, CGFloat) = (1, 1, 1, 1)
+        base.getRed(&r, green: &g, blue: &b, alpha: &a)
+        if inverted { (r, g, b) = (1 - r, 1 - g, 1 - b) }
+        let color = Color(red: r, green: g, blue: b)
+        if pageColor != color { pageColor = color }
+        let scheme: ColorScheme = 0.299 * r + 0.587 * g + 0.114 * b < 0.5 ? .dark : .light
+        if chromeScheme != scheme { chromeScheme = scheme }
     }
 
     // "Dark mode for web pages": WebKit has no forced dark rendering like
-    // Chromium's, so the page is inverted, and pictures inverted back.
+    // Chromium's, so the page is inverted, and pictures inverted back. A page that
+    // is dark already is left alone, or it would turn white. True if inverted.
     private static let darkOn = """
     (function() {
-        if (document.getElementById('__pagevox_dark__')) return;
+        if (document.getElementById('__pagevox_dark__')) return true;
+        var els = [document.body, document.documentElement];
+        for (var i = 0; i < els.length; i++) {
+            var c = els[i] && getComputedStyle(els[i]).backgroundColor.match(/[\\d.]+/g);
+            if (!c || c.length < 3 || (c.length > 3 && Number(c[3]) === 0)) continue;
+            if (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] < 128) return false;
+            break;
+        }
         var s = document.createElement('style');
         s.id = '__pagevox_dark__';
         s.textContent = 'html { filter: invert(1) hue-rotate(180deg); background: #fff; }' +
             'img, video, picture, canvas, iframe, svg image, [style*="background-image"] {' +
             ' filter: invert(1) hue-rotate(180deg); }';
         (document.head || document.documentElement).appendChild(s);
+        return true;
     })();
     """
     private static let darkOff = """
-    (function() { var e = document.getElementById('__pagevox_dark__'); if (e) e.remove(); })();
+    (function() { var e = document.getElementById('__pagevox_dark__'); if (e) e.remove(); return false; })();
     """
 
     // MARK: - Reading
@@ -239,6 +288,8 @@ extension PageController: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         navigationPending = false
+        inverted = false
+        updateColors()
         onCommit?(webView.url?.absoluteString ?? "")
     }
 

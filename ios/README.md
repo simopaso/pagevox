@@ -33,10 +33,12 @@ there is no App Store release, and it is installed with a free Apple ID.
   HTTP sign-in prompts, other apps' links handed to the system, downloads
   handed to Safari, text size, find in page, and dark pages by inversion (WebKit
   has no forced dark mode).
-- **The interface**: SwiftUI with Liquid Glass. Below 600 points wide, an
-  address bar, the page, the reading scrubber and a floating toolbar; wider (an
-  unfolded iPhone Duo, an iPad, a phone on its side), the controls move into a
-  side rail and the library or the contents open beside the page.
+- **The interface**: SwiftUI with Liquid Glass. The controls are one *system*
+  toolbar: iOS stacks its buttons under the clock in iPhone Duo's side column,
+  which a hand-drawn bar would leave as an empty strip, and shows an ordinary
+  bottom bar elsewhere. The page's background colour continues to every edge.
+  From 600 points wide (an open iPhone Duo, an iPad) there are more buttons, and
+  the library or the contents open beside the page.
 
 Not carried over: becoming the system's browser for links (Apple's entitlement;
 use `pagevox://open?url=…` from a Shortcut instead), resuming from headphones
@@ -54,7 +56,9 @@ change, or from the Actions tab (**iOS build → Run workflow**):
 2. runs the shared Kotlin tests on the iPhone simulator and builds the
    framework;
 3. generates the strings and the Xcode project (XcodeGen, from `project.yml`);
-4. builds the app unsigned and uploads `PageVox.ipa` as the run's artifact.
+4. builds the app unsigned and uploads `PageVox.ipa` as the run's artifact;
+5. takes pictures of it in a simulated iPhone Duo, closed and open
+   (`tools/pictures.sh`), as the artifact `pictures`.
 
 To run the shared tests on a PC: `.\gradlew.bat -p ios\shared jvmTest`.
 

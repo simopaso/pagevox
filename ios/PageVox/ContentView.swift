@@ -1,10 +1,15 @@
 import SwiftUI
 
-/// Below this width the phone layout; above it (an unfolded iPhone Duo, an iPad, a
-/// phone on its side) the controls move into a side rail, with the library or the
-/// contents as a panel beside the page. The Android app's breakpoint.
+/// From this width (an open iPhone Duo, an iPad) the library or the contents open as
+/// a panel beside the page, and the toolbar shows more buttons. The Android app's
+/// breakpoint.
 private let wideLayoutWidth: CGFloat = 600
 
+/// The controls are one system toolbar, never a bar drawn by hand: on iPhone Duo
+/// the status bar is a column at the side of the screen, and iOS stacks a
+/// *system* toolbar's buttons in that column under the clock. A bar of our own
+/// stays inside the safe area and leaves the column as an empty strip. Where there
+/// is no such column the same toolbar is an ordinary bar at the bottom.
 struct ContentView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.scenePhase) private var phase
@@ -12,25 +17,49 @@ struct ContentView: View {
     var body: some View {
         GeometryReader { geo in
             let wide = geo.size.width >= wideLayoutWidth
-            Group {
-                if wide { wideLayout } else { phoneLayout }
+            NavigationStack {
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        AddressBar()
+                        page
+                        Scrubber()
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                    }
+                    if wide && (model.showLibrary || model.showContents) { panel }
+                }
+                .animation(.spring(duration: 0.35), value: model.showLibrary || model.showContents)
+                // The page's own colour, out to every edge and behind the status
+                // bar's column, so the page and the controls are one surface.
+                .background(model.page.pageColor.ignoresSafeArea())
+                .toolbar(.hidden, for: .navigationBar)
+                .toolbar { ReadingToolbar(model: model, wide: wide) }
             }
             .sheet(isPresented: sheetBinding(!wide, \.showLibrary)) {
                 NavigationStack { LibraryView(inPanel: false) }
                     .presentationDetents([.medium, .large])
+                    .preferredColorScheme(model.page.systemScheme)
             }
             .sheet(isPresented: sheetBinding(!wide, \.showContents)) {
                 NavigationStack { ContentsView(inPanel: false) }
                     .presentationDetents([.medium, .large])
+                    .preferredColorScheme(model.page.systemScheme)
             }
         }
-        .sheet(isPresented: $model.showSettings) { NavigationStack { SettingsView() } }
-        .sheet(isPresented: $model.showLog) { NavigationStack { LogView() } }
+        .sheet(isPresented: $model.showSettings) {
+            NavigationStack { SettingsView() }.preferredColorScheme(model.page.systemScheme)
+        }
+        .sheet(isPresented: $model.showLog) {
+            NavigationStack { LogView() }.preferredColorScheme(model.page.systemScheme)
+        }
+        // The clock and the buttons lie on the page's colour, so they follow the
+        // page: dark on a white page even when the phone is in dark mode.
+        .preferredColorScheme(model.page.chromeScheme)
         .onChange(of: phase) { _, p in model.sceneActive(p == .active) }
     }
 
-    /// The library and contents are sheets on a phone and panels beside the page
-    /// on a wide screen; folding moves an open one from one to the other.
+    /// The library and contents are sheets on a narrow screen and a panel beside the
+    /// page on a wide one; folding moves an open one from one to the other.
     private func sheetBinding(_ enabled: Bool, _ key: ReferenceWritableKeyPath<AppModel, Bool>) -> Binding<Bool> {
         Binding(get: { enabled && model[keyPath: key] }, set: { model[keyPath: key] = $0 })
     }
@@ -46,236 +75,105 @@ struct ContentView: View {
         }
     }
 
-    private var phoneLayout: some View {
-        VStack(spacing: 0) {
-            AddressBar()
-            page
-            VStack(spacing: 8) {
-                Scrubber()
-                PhoneToolbar()
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
-            .padding(.bottom, 4)
+    private var panel: some View {
+        Group {
+            if model.showContents { ContentsView(inPanel: true) } else { LibraryView(inPanel: true) }
         }
-    }
-
-    private var wideLayout: some View {
-        HStack(spacing: 0) {
-            ScrollView(.vertical, showsIndicators: false) {
-                RailControls().padding(.vertical, 12)
-            }
-            .frame(width: 84)
-            VStack(spacing: 0) {
-                AddressBar()
-                page
-                Scrubber().padding(12)
-            }
-            if model.showLibrary || model.showContents {
-                Group {
-                    if model.showContents { ContentsView(inPanel: true) } else { LibraryView(inPanel: true) }
-                }
-                .frame(width: 340)
-                .glassEffect(.regular, in: .rect(cornerRadius: 28))
-                .padding(.vertical, 12)
-                .padding(.trailing, 12)
-                .transition(.move(edge: .trailing).combined(with: .opacity))
-            }
-        }
-        .animation(.spring(duration: 0.35), value: model.showLibrary || model.showContents)
+        .frame(width: 320)
+        .glassEffect(.regular, in: .rect(cornerRadius: 28))
+        .padding(.vertical, 12)
+        .padding(.horizontal, 8)
+        .transition(.move(edge: .trailing).combined(with: .opacity))
     }
 }
 
 // MARK: - Controls
 
-/// The phone's floating toolbar.
-private struct PhoneToolbar: View {
-    @EnvironmentObject private var model: AppModel
+/// The reading controls. Every item is a plain symbol button or menu, which is
+/// what iOS will stack vertically; text or custom-drawn items stay horizontal.
+/// When there isn't room for all, iOS drops the ones with the lowest priority
+/// into an overflow menu, so playing and the menu are marked high.
+private struct ReadingToolbar: ToolbarContent {
+    @ObservedObject var model: AppModel
+    let wide: Bool
 
-    var body: some View {
-        GlassEffectContainer(spacing: 12) {
-            HStack(spacing: 12) {
-                HStack(spacing: 4) {
-                    BarButton("chevron.backward", L("nav_back"), enabled: model.page.canGoBack) { model.page.goBack() }
-                    SkipButton(forward: false)
-                }
-                .padding(.horizontal, 6)
-                .glassEffect(.regular.interactive(), in: .capsule)
-                PlayButton()
-                HStack(spacing: 4) {
-                    SkipButton(forward: true)
-                    BarButton("books.vertical", L("menu_library")) { model.showLibrary = true }
-                    MoreMenu(compact: true)
-                }
-                .padding(.horizontal, 6)
-                .glassEffect(.regular.interactive(), in: .capsule)
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .bottomBar) {
+            Button(L("nav_back"), systemImage: "chevron.backward") { model.page.goBack() }
+                .disabled(!model.page.canGoBack)
+            if wide {
+                Button(L("nav_forward"), systemImage: "chevron.forward") { model.page.goForward() }
+                    .disabled(!model.page.canGoForward)
+                Button(L("menu_up_one_level"), systemImage: "arrow.up") { model.goUp() }
+                    .disabled(!model.canGoUp)
+                Button(L("menu_home"), systemImage: "house") { model.goHome() }
             }
         }
-    }
-}
-
-/// The side rail: every control in the phone bar's order, plus the ones the phone
-/// keeps in its menu, so nothing on a wide screen hides behind ⋯.
-private struct RailControls: View {
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        GlassEffectContainer(spacing: 14) {
-            VStack(spacing: 14) {
-                VStack(spacing: 4) {
-                    BarButton("chevron.backward", L("nav_back"), enabled: model.page.canGoBack) { model.page.goBack() }
-                    BarButton("chevron.forward", L("nav_forward"), enabled: model.page.canGoForward) {
-                        model.page.goForward()
-                    }
-                    SkipButton(forward: false)
+        ToolbarSpacer(.flexible, placement: .bottomBar)
+        ToolbarItem(placement: .bottomBar) { SkipButton(model: model, forward: false) }
+            .visibilityPriority(.high)
+        ToolbarItem(placement: .bottomBar) { PlayButton(model: model) }
+            .visibilityPriority(.high)
+        ToolbarItem(placement: .bottomBar) { SkipButton(model: model, forward: true) }
+            .visibilityPriority(.high)
+        ToolbarSpacer(.flexible, placement: .bottomBar)
+        ToolbarItemGroup(placement: .bottomBar) {
+            Button(L("menu_library"), systemImage: "books.vertical") {
+                model.showContents = false
+                model.showLibrary.toggle()
+            }
+            if wide {
+                Button(L("panel_contents"), systemImage: "list.bullet") {
+                    model.showLibrary = false
+                    model.showContents.toggle()
                 }
-                .padding(.vertical, 6)
-                .glassEffect(.regular.interactive(), in: .capsule)
-                PlayButton()
-                VStack(spacing: 4) {
-                    SkipButton(forward: true)
-                    BarButton("arrow.up", L("menu_up_one_level"), enabled: model.canGoUp) { model.goUp() }
-                    BarButton("house", L("menu_home")) { model.goHome() }
-                }
-                .padding(.vertical, 6)
-                .glassEffect(.regular.interactive(), in: .capsule)
-                VStack(spacing: 4) {
-                    ToggleBarButton("books.vertical", L("menu_library"), on: model.showLibrary) {
-                        model.showContents = false
-                        model.showLibrary.toggle()
-                    }
-                    ToggleBarButton("list.bullet", L("panel_contents"), on: model.showContents) {
-                        model.showLibrary = false
-                        model.showContents.toggle()
-                    }
-                    ToggleBarButton("doc.plaintext", L("menu_reader_mode"), on: model.store.readerMode) {
-                        model.toggleReaderMode()
-                    }
-                    ToggleBarButton("highlighter", L("menu_follow_along"), on: model.store.followAlong) {
-                        model.toggleFollowAlong()
-                    }
-                    MoreMenu(compact: false)
-                }
-                .padding(.vertical, 6)
-                .glassEffect(.regular.interactive(), in: .capsule)
             }
         }
+        ToolbarItem(placement: .bottomBar) { MoreMenu(model: model, compact: !wide) }
+            .visibilityPriority(.high)
     }
 }
 
-private struct BarButton: View {
-    let icon: String
-    let label: String
-    var enabled = true
-    let action: () -> Void
-
-    init(_ icon: String, _ label: String, enabled: Bool = true, action: @escaping () -> Void) {
-        self.icon = icon
-        self.label = label
-        self.enabled = enabled
-        self.action = action
-    }
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 19, weight: .medium))
-                .frame(width: 44, height: 44)
-                .contentShape(.circle)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.5))
-        .disabled(!enabled)
-        .accessibilityLabel(label)
-    }
-}
-
-/// A rail button that stays lit while its panel or mode is on.
-private struct ToggleBarButton: View {
-    let icon: String
-    let label: String
-    let on: Bool
-    let action: () -> Void
-
-    init(_ icon: String, _ label: String, on: Bool, action: @escaping () -> Void) {
-        self.icon = icon
-        self.label = label
-        self.on = on
-        self.action = action
-    }
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 19, weight: .medium))
-                .frame(width: 44, height: 44)
-                .background(on ? Color.accentColor.opacity(0.22) : .clear, in: .circle)
-                .contentShape(.circle)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(on ? Color.accentColor : Color.primary)
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
-}
-
-/// Previous/next sentence; held, previous/next section, as on Android.
+/// Previous/next sentence. Held, it offers the section: a system toolbar button
+/// has no long-press action of its own, only a menu.
 private struct SkipButton: View {
-    @EnvironmentObject private var model: AppModel
+    @ObservedObject var model: AppModel
     let forward: Bool
 
     var body: some View {
-        Image(systemName: forward ? "forward.fill" : "backward.fill")
-            .font(.system(size: 18, weight: .medium))
-            .frame(width: 44, height: 44)
-            .contentShape(.circle)
-            .onTapGesture { model.narrator.skipSentence(forward ? 1 : -1) }
-            .onLongPressGesture(minimumDuration: 0.45) {
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Menu {
+            Button(L(forward ? "next_section" : "previous_section"),
+                   systemImage: forward ? "forward.end.fill" : "backward.end.fill") {
                 model.narrator.skipSection(forward)
             }
-            .accessibilityElement()
-            .accessibilityLabel(L(forward ? "next_sentence" : "previous_sentence"))
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { model.narrator.skipSentence(forward ? 1 : -1) }
-            .accessibilityAction(named: L(forward ? "next_section" : "previous_section")) {
-                model.narrator.skipSection(forward)
-            }
+        } label: {
+            Label(L(forward ? "next_sentence" : "previous_sentence"),
+                  systemImage: forward ? "forward.fill" : "backward.fill")
+        } primaryAction: {
+            model.narrator.skipSentence(forward ? 1 : -1)
+        }
     }
 }
 
-/// Play/pause. Round when paused, a rounded square while reading, like the
-/// Android app's expressive button; a spinner while the page is being read.
+/// Play/pause, in the app's indigo with a white symbol in light and dark alike.
 private struct PlayButton: View {
-    @EnvironmentObject private var model: AppModel
+    @ObservedObject var model: AppModel
 
     var body: some View {
         let playing = model.narrator.isPlaying
         Button { model.togglePlay() } label: {
-            ZStack {
-                if model.busy {
-                    ProgressView().tint(.white)
-                } else {
-                    Image(systemName: playing ? "pause.fill" : "play.fill")
-                        .font(.system(size: 24, weight: .semibold))
-                        .contentTransition(.symbolEffect(.replace))
-                }
-            }
-            .foregroundStyle(.white)
-            .frame(width: 60, height: 60)
-            .background(Color.accentColor, in: .rect(cornerRadius: playing ? 18 : 30))
-            .animation(.spring(response: 0.35, dampingFraction: 0.6), value: playing)
+            Label(L("play_pause"), systemImage: model.busy ? "hourglass" : playing ? "pause.fill" : "play.fill")
+                .contentTransition(.symbolEffect(.replace))
         }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: playing ? 18 : 30))
-        .accessibilityLabel(L("play_pause"))
+        .buttonStyle(.glassProminent)
+        .tint(Color(red: 0.34, green: 0.32, blue: 0.84))
         .accessibilityValue(model.busy ? L("loading") : "")
     }
 }
 
-/// ⋯: the rest. On a phone it also holds what the rail shows as buttons.
+/// ⋯: the rest. On a narrow screen it also holds what a wide one shows as buttons.
 private struct MoreMenu: View {
-    @EnvironmentObject private var model: AppModel
+    @ObservedObject var model: AppModel
     let compact: Bool
 
     var body: some View {
@@ -307,13 +205,11 @@ private struct MoreMenu: View {
                 }
             }
             Section {
-                if compact {
-                    Toggle(isOn: Binding(get: { model.store.readerMode }, set: { _ in model.toggleReaderMode() })) {
-                        Label(L("menu_reader_mode"), systemImage: "doc.plaintext")
-                    }
-                    Toggle(isOn: Binding(get: { model.store.followAlong }, set: { _ in model.toggleFollowAlong() })) {
-                        Label(L("menu_follow_along"), systemImage: "highlighter")
-                    }
+                Toggle(isOn: Binding(get: { model.store.readerMode }, set: { _ in model.toggleReaderMode() })) {
+                    Label(L("menu_reader_mode"), systemImage: "doc.plaintext")
+                }
+                Toggle(isOn: Binding(get: { model.store.followAlong }, set: { _ in model.toggleFollowAlong() })) {
+                    Label(L("menu_follow_along"), systemImage: "highlighter")
                 }
                 Toggle(isOn: Binding(get: { model.store.continueToNextFile },
                                      set: { model.store.continueToNextFile = $0 })) {
@@ -337,12 +233,7 @@ private struct MoreMenu: View {
                 }
             }
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 19, weight: .medium))
-                .frame(width: 44, height: 44)
-                .contentShape(.circle)
+            Label(L("more_options"), systemImage: "ellipsis")
         }
-        .foregroundStyle(.primary)
-        .accessibilityLabel(L("more_options"))
     }
 }

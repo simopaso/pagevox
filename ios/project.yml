@@ -6,15 +6,15 @@ name: PageVox
 options:
   bundleIdPrefix: fi.paso
   deploymentTarget:
-    # Liquid Glass and the rest of the interface need iOS 26. It is a personal
-    # app on a current phone; there is no older device to support.
-    iOS: "26.0"
+    # The toolbar and iPhone Duo APIs need iOS 27.1. It is a personal app on a
+    # current phone; there is no older device to support.
+    iOS: "27.1"
   developmentLanguage: en
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "1.1"
+    CURRENT_PROJECT_VERSION: "2"
     # Built unsigned: the free Apple ID signs it on the PC when it's installed.
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_REQUIRED: "NO"

@@ -52,6 +52,23 @@ final class AppModel: ObservableObject {
         }
         applyPageSettings()
         page.load(store.startUrl)
+        #if DEBUG
+        // For the pictures (ios/tools/pictures.sh): "-show library", "-prepare YES".
+        let demo = UserDefaults.standard
+        switch demo.string(forKey: "show") {
+        case "library": showLibrary = true
+        case "contents": showContents = true
+        case "settings": showSettings = true
+        default: break
+        }
+        if demo.bool(forKey: "prepare") {
+            Task {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                await readShownPage(quiet: false)
+                narrator.seek(to: 6)
+            }
+        }
+        #endif
     }
 
     // MARK: - Settings that change the page
@@ -191,7 +208,10 @@ final class AppModel: ObservableObject {
 
     func sceneActive(_ active: Bool) {
         appActive = active
-        if active { highlightCurrent() }
+        if active {
+            page.updateColors()
+            highlightCurrent()
+        }
     }
 
     func seek(to i: Int) { narrator.seek(to: i) }

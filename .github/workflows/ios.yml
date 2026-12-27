@@ -20,7 +20,7 @@ jobs:
   build:
     # The Xcode 27 image (macOS 27, Apple Silicon): macos-26 tops out at Xcode 26.6.
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -92,3 +92,18 @@ jobs:
           name: PageVox-ipa
           path: ios/PageVox.ipa
           retention-days: 30
+
+      # What it looks like, in a simulated iPhone Duo. After the .ipa, and never
+      # failing the build: the app is the point, the pictures are a check.
+      - name: Pictures
+        continue-on-error: true
+        timeout-minutes: 15
+        working-directory: ios
+        run: bash tools/pictures.sh "$RUNNER_TEMP/pictures"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures
+          path: ${{ runner.temp }}/pictures
+          retention-days: 14
