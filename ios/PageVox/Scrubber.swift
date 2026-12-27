@@ -19,9 +19,14 @@ struct Scrubber: View {
                         .font(.footnote.weight(.semibold))
                         .lineLimit(1)
                     Spacer(minLength: 8)
-                    Text(L("sentence_counter", shown + 1, count))
+                    // Beside the counter, not under the track: the section marks
+                    // are there.
+                    Text(L("sentence_counter", shown + 1, count) + " · " +
+                         timeLeftText(ms: Int64(Double(n.remainingMs(from: shown)) / max(0.1, model.store.speechRate))))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .layoutPriority(1)
                 }
                 if dragging != nil, shown < count {
                     Text(n.display[shown])
@@ -47,9 +52,7 @@ struct Scrubber: View {
                     )
                     .accessibilityLabel(L("sentence_counter", shown + 1, count))
                 }
-                Text(timeLeftText(ms: Int64(Double(n.remainingMs(from: shown)) / max(0.1, model.store.speechRate))))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                .padding(.bottom, 6)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)

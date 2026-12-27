@@ -145,11 +145,12 @@ final class PageController: NSObject, ObservableObject {
     /// That overrides the window's appearance, which a page would see as the
     /// phone's setting (prefers-color-scheme): a white page would turn the window
     /// light, and a page that adapts would then never be dark again. So the web view
-    /// is pinned to the phone's real setting, read from the scene, which the
-    /// window's override doesn't reach.
+    /// is pinned to the phone's real setting, read from the screen: the scene
+    /// already has the window's override in it.
     func updateColors() {
         guard let scene = webView.window?.windowScene else { return }
-        let style = scene.traitCollection.userInterfaceStyle
+        let style = scene.screen.traitCollection.userInterfaceStyle
+        guard style != .unspecified else { return }
         if webView.overrideUserInterfaceStyle != style { webView.overrideUserInterfaceStyle = style }
         let system: ColorScheme = style == .dark ? .dark : .light
         if systemScheme != system { systemScheme = system }
@@ -162,6 +163,10 @@ final class PageController: NSObject, ObservableObject {
         let color = Color(red: r, green: g, blue: b)
         if pageColor != color { pageColor = color }
         let scheme: ColorScheme = 0.299 * r + 0.587 * g + 0.114 * b < 0.5 ? .dark : .light
+        #if DEBUG
+        NSLog("PVCOLORS phone=%ld scene=%ld page=%.2f,%.2f,%.2f inverted=%d", style.rawValue,
+              scene.traitCollection.userInterfaceStyle.rawValue, r, g, b, inverted ? 1 : 0)
+        #endif
         if chromeScheme != scheme { chromeScheme = scheme }
     }
 

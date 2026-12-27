@@ -1,6 +1,7 @@
 #!/bin/bash
 # Pictures of the app in a simulated iPhone Duo, taken on GitHub's Mac: there is no
-# Mac here to look at a layout on. Both of its screens, in dark and light, on a page that follows the phone's setting (the manual) and one that is
+# Mac here to look at a layout on. Both of its screens, in dark and light,
+# on a page that follows the phone's setting (the manual) and one that is
 # always light (a plain Wikipedia article).
 #   pictures.sh <Closed|Open> <folder for the pictures>
 # Run from ios/, after the shared framework, strings and Xcode project are made.
@@ -28,30 +29,24 @@ xcodebuild build -project PageVox.xcodeproj -scheme PageVox -configuration Debug
 xcrun simctl bootstatus "$DUO" > /dev/null
 xcrun simctl install "$DUO" "$RUNNER_TEMP/simulator/Build/Products/Debug-iphonesimulator/PageVox.app"
 
-press() { # one of Device Hub's buttons (Open, Closed, …) by its name
-  osascript - "$1" <<'S' 2>&1 | tail -3
-on run argv
-  tell application "System Events" to tell (first process whose name contains "Device")
-    set frontmost to true
-    delay 0.5
-    repeat with e in (entire contents of window 1)
-      try
-        if class of e is in {button, radio button, checkbox} then
-          set t to ""
-          try
-            set t to (description of e) & "|" & (title of e as text) & "|" & (help of e as text)
-          end try
-          if t contains (item 1 of argv) then
-            click e
-            return "pressed " & t
-          end if
-        end if
-      end try
-    end repeat
-    return "no " & (item 1 of argv)
-  end tell
-end run
-S
+blank() { # true when the picture is one plain colour: that screen is off
+  sips -Z 32 -s format bmp "$1" --out "$RUNNER_TEMP/tiny.bmp" > /dev/null
+  python3 -c 'import sys; d = open(sys.argv[1], "rb").read()[200:]; sys.exit(len(set(d)) > 4)' "$RUNNER_TEMP/tiny.bmp"
+}
+
+# Device Hub's three buttons under the phone are closed, half open and open. They are
+# found by where they are: the window has the same size on every one of these Macs,
+# and what they are called has already changed once.
+unfold() {
+  for try in 1 2 3 4 5 6; do
+    osascript -e 'tell application "Device Hub" to activate' -e 'delay 1' \
+      -e 'tell application "System Events" to click at {743, 679}' 2>&1 | tail -1
+    sleep 4
+    xcrun simctl io "$DUO" screenshot --display=primary-1 "$RUNNER_TEMP/inner.png" > /dev/null 2>&1
+    blank "$RUNNER_TEMP/inner.png" || { echo "open"; return; }
+    screencapture -x "$OUT/unfold-$try.png"
+  done
+  echo "could not open it"
 }
 
 shot() { # name, launch arguments...
@@ -62,7 +57,7 @@ shot() { # name, launch arguments...
   xcrun simctl io "$DUO" screenshot --display=primary-1 "$OUT/$name-inner.png" 2>&1 | grep -i error
 }
 
-press "$WAY"; sleep 3
+[ "$WAY" = Open ] && unfold
 xcrun simctl ui "$DUO" appearance dark
 shot "$WAY-dark-manual" -lastUrl "" -prepare YES
 shot "$WAY-dark-wiki" -lastUrl "$WIKI" -prepare YES
@@ -70,5 +65,5 @@ shot "$WAY-dark-library" -lastUrl "" -show library
 xcrun simctl ui "$DUO" appearance light
 shot "$WAY-light-manual" -lastUrl "" -prepare YES
 screencapture -x "$OUT/$WAY-desktop.png"
-xcrun simctl spawn "$DUO" log show --last 5m --predicate 'process == "PageVox" AND messageType == fault' 2>/dev/null | tail -20
+xcrun simctl spawn "$DUO" log show --last 4m --style compact --predicate 'eventMessage CONTAINS "PVCOLORS"' 2>/dev/null | grep -o "PVCOLORS.*" | uniq -c
 ls -la "$OUT"
