@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Continue listening, bookmarks and history: the Android app's LibrarySheet. A
-/// sheet on a phone, a panel beside the page on a wide screen.
+/// sheet on a phone; on a wide screen a tab of the second side ([inPanel]), which
+/// has the title and the way out.
 struct LibraryView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -13,9 +14,6 @@ struct LibraryView: View {
     var body: some View {
         let current = tab ?? (model.store.continueListening.isEmpty ? .history : .continueListening)
         VStack(spacing: 0) {
-            if inPanel {
-                PanelHeader(title: L("menu_library")) { model.showLibrary = false }
-            }
             Picker("", selection: Binding(get: { current }, set: { tab = $0 })) {
                 Text(L("tab_continue")).tag(Tab.continueListening)
                 Text(L("tab_bookmarks")).tag(Tab.bookmarks)
@@ -109,29 +107,6 @@ private struct PageRow: View {
     }
 }
 
-/// The title and close button of a side panel.
-struct PanelHeader: View {
-    let title: String
-    let close: () -> Void
-
-    var body: some View {
-        HStack {
-            Text(title).font(.title3.weight(.semibold))
-            Spacer()
-            Button(action: close) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 15, weight: .semibold))
-                    .frame(width: 34, height: 34)
-            }
-            .buttonStyle(.glass)
-            .accessibilityLabel(L("panel_close"))
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 4)
-    }
-}
-
 /// The page's sections: the Android app's ContentsPanel.
 struct ContentsView: View {
     @EnvironmentObject private var model: AppModel
@@ -140,9 +115,6 @@ struct ContentsView: View {
     var body: some View {
         let n = model.narrator
         VStack(spacing: 0) {
-            if inPanel {
-                PanelHeader(title: L("panel_contents")) { model.showContents = false }
-            }
             if !n.hasPage || !n.isReading(model.page.url) {
                 Spacer()
                 Text(L("contents_nothing_loaded")).foregroundStyle(.secondary).multilineTextAlignment(.center).padding()

@@ -17,8 +17,13 @@ struct Scrubber: View {
                 HStack(alignment: .firstTextBaseline) {
                     // The heading being read is also the way to the list of them.
                     Button {
-                        model.showLibrary = false
-                        model.showContents = true
+                        if model.isWide {
+                            model.paneTab = .contents
+                            model.paneHidden = false
+                        } else {
+                            model.showLibrary = false
+                            model.showContents = true
+                        }
                     } label: {
                         HStack(spacing: 4) {
                             Text(n.sectionTitle(at: shown) ?? n.title)

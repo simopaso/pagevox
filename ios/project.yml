@@ -13,8 +13,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.2"
-    CURRENT_PROJECT_VERSION: "3"
+    MARKETING_VERSION: "1.3"
+    CURRENT_PROJECT_VERSION: "4"
     # Built unsigned: the free Apple ID signs it on the PC when it's installed.
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_REQUIRED: "NO"
@@ -36,6 +36,8 @@ targets:
       # before this project. Static, so there is nothing to embed.
       - framework: shared/build/XCFrameworks/release/PageVoxCore.xcframework
         embed: false
+      # "PageVox" in the share sheet.
+      - target: PageVoxShare
     scheme: {}
     settings:
       base:
@@ -78,3 +80,32 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         ITSAppUsesNonExemptEncryption: false
+  # The share-sheet entry that sends a page or a link to the app. With a free Apple
+  # ID it is one more app identifier for the installing tool to register.
+  PageVoxShare:
+    type: app-extension
+    platform: iOS
+    sources: [Share]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: fi.paso.pagevox.share
+        TARGETED_DEVICE_FAMILY: "1,2"
+        # It opens its own app through the hosting UIApplication, which the
+        # extension-safe API set doesn't include: see ShareViewController.
+        APPLICATION_EXTENSION_API_ONLY: "NO"
+    info:
+      path: Share/Info.plist
+      properties:
+        CFBundleDisplayName: PageVox
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleLocalizations: [en, fi, sv, de, fr]
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            # Offered for one link, one web page, or text (which may hold a link).
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsWebPageWithMaxCount: 1
+              NSExtensionActivationSupportsText: true

@@ -53,7 +53,10 @@ final class PageController: NSObject, ObservableObject {
         // Sites check for a Safari user agent and give a lesser page to anything
         // else; WKWebView's own has no Safari token.
         config.applicationNameForUserAgent = "Version/26.0 Mobile/15E148 Safari/604.1"
-        webView = WKWebView(frame: .zero, configuration: config)
+        // A phone-sized frame until it is on screen: a Shortcut can start reading in
+        // an app that has no window yet, and a page laid out at zero width has
+        // nothing the text script counts as shown.
+        webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: config)
         super.init()
         webView.allowsBackForwardNavigationGestures = true
         webView.isFindInteractionEnabled = true

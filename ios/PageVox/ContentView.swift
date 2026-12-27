@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// From this width (an open iPhone Duo, an iPad) the library or the contents open as
-/// a panel beside the page, and the toolbar shows more buttons. The Android app's
+/// From this width (an open iPhone Duo, an iPad) the layout has two sides: the page,
+/// and beside it the text being read, the contents or the library. The Android app's
 /// breakpoint.
 private let wideLayoutWidth: CGFloat = 600
 
@@ -18,17 +18,20 @@ struct ContentView: View {
         GeometryReader { geo in
             let wide = geo.size.width >= wideLayoutWidth
             NavigationStack {
-                HStack(spacing: 0) {
-                    VStack(spacing: 0) {
-                        AddressBar()
-                        page
-                        Scrubber()
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
+                Group {
+                    if wide && !model.paneHidden {
+                        // Two sides, which iOS keeps clear of the fold: side by side,
+                        // or one above the other when the phone is turned.
+                        ArrangementView {
+                            pageSide(scrubber: false)
+                        } secondary: {
+                            ReaderPane()
+                        }
+                        .arrangementViewStyle(.split)
+                    } else {
+                        pageSide(scrubber: true)
                     }
-                    if wide && (model.showLibrary || model.showContents) { panel }
                 }
-                .animation(.spring(duration: 0.35), value: model.showLibrary || model.showContents)
                 // The page's own colour, out to every edge and behind the status
                 // bar's column, so the page and the controls are one surface.
                 .background(model.page.pageColor.ignoresSafeArea())
@@ -47,6 +50,9 @@ struct ContentView: View {
                     .presentationDetents([.large])
                     .preferredColorScheme(model.page.systemScheme)
             }
+            .onAppear { model.layoutChanged(wide: wide) }
+            .onChange(of: wide) { _, now in model.layoutChanged(wide: now) }
+            .onChange(of: model.paneHidden) { _, _ in model.layoutChanged(wide: wide) }
         }
         .sheet(isPresented: $model.showSettings) {
             NavigationStack { SettingsView() }.preferredColorScheme(model.page.systemScheme)
@@ -60,32 +66,31 @@ struct ContentView: View {
         .onChange(of: phase) { _, p in model.sceneActive(p == .active) }
     }
 
-    /// The library and contents are sheets on a narrow screen and a panel beside the
-    /// page on a wide one; folding moves an open one from one to the other.
+    /// The library and contents are sheets on a narrow screen and tabs of the second
+    /// side on a wide one.
     private func sheetBinding(_ enabled: Bool, _ key: ReferenceWritableKeyPath<AppModel, Bool>) -> Binding<Bool> {
         Binding(get: { enabled && model[keyPath: key] }, set: { model[keyPath: key] = $0 })
     }
 
-    private var page: some View {
-        ZStack(alignment: .top) {
-            PageView(controller: model.page)
-            if model.page.isLoading {
-                ProgressView(value: model.page.progress)
-                    .progressViewStyle(.linear)
-                    .tint(.accentColor)
+    /// The address bar and the page; with the reading position under them where
+    /// there is no second side to hold it.
+    private func pageSide(scrubber: Bool) -> some View {
+        VStack(spacing: 0) {
+            AddressBar()
+            ZStack(alignment: .top) {
+                PageView(controller: model.page)
+                if model.page.isLoading {
+                    ProgressView(value: model.page.progress)
+                        .progressViewStyle(.linear)
+                        .tint(.accentColor)
+                }
+            }
+            if scrubber {
+                Scrubber()
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
             }
         }
-    }
-
-    private var panel: some View {
-        Group {
-            if model.showContents { ContentsView(inPanel: true) } else { LibraryView(inPanel: true) }
-        }
-        .frame(width: 320)
-        .glassEffect(.regular, in: .rect(cornerRadius: 28))
-        .padding(.vertical, 12)
-        .padding(.horizontal, 8)
-        .transition(.move(edge: .trailing).combined(with: .opacity))
     }
 }
 
@@ -95,11 +100,14 @@ struct ContentView: View {
 /// what iOS will stack vertically; text or custom-drawn items stay horizontal.
 ///
 /// The column has room for nine on an open iPhone Duo. With ten, iOS moved two of
-/// them (the library and the contents) into an overflow menu of its own, a second
-/// "…" under ours. So there are nine at most: Forward lives in the menu (a swipe
-/// from the screen's edge goes forward too), and our menu has its own symbol,
-/// since iOS keeps "…" for what it overflows itself in a tighter pose. Then the
-/// playing buttons and the menu are the last to go.
+/// them into an overflow menu of its own, a second "…" under ours. So there are
+/// nine at most, and our menu has its own symbol, since iOS keeps "…" for what it
+/// overflows itself in a tighter pose. Then the playing buttons and the menu are
+/// the last to go.
+///
+/// Open, the library and the contents are tabs of the second side, so their
+/// buttons make way for Forward, Up and Home, and for one that hides and shows
+/// that side.
 private struct ReadingToolbar: ToolbarContent {
     @ObservedObject var model: AppModel
     let wide: Bool
@@ -109,6 +117,8 @@ private struct ReadingToolbar: ToolbarContent {
             Button(L("nav_back"), systemImage: "chevron.backward") { model.page.goBack() }
                 .disabled(!model.page.canGoBack)
             if wide {
+                Button(L("nav_forward"), systemImage: "chevron.forward") { model.page.goForward() }
+                    .disabled(!model.page.canGoForward)
                 Button(L("menu_up_one_level"), systemImage: "arrow.up") { model.goUp() }
                     .disabled(!model.canGoUp)
                 Button(L("menu_home"), systemImage: "house") { model.goHome() }
@@ -122,16 +132,13 @@ private struct ReadingToolbar: ToolbarContent {
         ToolbarItem(placement: .bottomBar) { SkipButton(model: model, forward: true) }
             .visibilityPriority(.high)
         ToolbarSpacer(.flexible, placement: .bottomBar)
-        ToolbarItemGroup(placement: .bottomBar) {
-            Button(L("menu_library"), systemImage: "books.vertical") {
-                model.showContents = false
-                model.showLibrary.toggle()
-            }
+        ToolbarItem(placement: .bottomBar) {
             if wide {
-                Button(L("panel_contents"), systemImage: "list.bullet") {
-                    model.showLibrary = false
-                    model.showContents.toggle()
+                Button(I("pane_toggle"), systemImage: "sidebar.trailing") {
+                    withAnimation(.spring(duration: 0.35)) { model.paneHidden.toggle() }
                 }
+            } else {
+                Button(L("menu_library"), systemImage: "books.vertical") { model.showLibrary = true }
             }
         }
         ToolbarItem(placement: .bottomBar) { MoreMenu(model: model, compact: !wide) }
@@ -184,9 +191,9 @@ private struct MoreMenu: View {
 
     var body: some View {
         Menu {
-            Button { model.page.goForward() } label: { Label(L("nav_forward"), systemImage: "chevron.forward") }
-                .disabled(!model.page.canGoForward)
             if compact {
+                Button { model.page.goForward() } label: { Label(L("nav_forward"), systemImage: "chevron.forward") }
+                    .disabled(!model.page.canGoForward)
                 Button { model.goUp() } label: { Label(L("menu_up_one_level"), systemImage: "arrow.up") }
                     .disabled(!model.canGoUp)
                 Button { model.goHome() } label: { Label(L("menu_home"), systemImage: "house") }

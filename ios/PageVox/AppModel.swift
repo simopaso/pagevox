@@ -5,6 +5,10 @@ import SwiftUI
 /// and the reading half of MainScreen.
 @MainActor
 final class AppModel: ObservableObject {
+    /// One for the whole app: the screen uses it, and so do the Shortcuts actions
+    /// (Intents.swift), which can run with no screen at all.
+    static let shared = AppModel()
+
     let store: Store
     let page = PageController()
     let narrator: Narrator
@@ -15,13 +19,21 @@ final class AppModel: ObservableObject {
     @Published var showContents = false
     @Published var showSettings = false
     @Published var showLog = false
+    /// The side beside the page on a wide screen: what it shows, and whether it is
+    /// there at all.
+    @Published var paneTab: PaneTab = .text
+    @Published var paneHidden = false
+    /// The wide, two-sided layout is on screen (an open iPhone Duo, an iPad).
+    private(set) var isWide = false
+    /// A page opened by "Read page in PageVox": read aloud as soon as it has loaded.
+    private var readWhenLoaded: String?
 
     private var bag = Set<AnyCancellable>()
     /// The chapter reading moved on to, until the page on screen commits it.
     private var following: String?
     private var appActive = true
 
-    init() {
+    private init() {
         let store = Store()
         self.store = store
         narrator = Narrator(store: store)
@@ -143,11 +155,44 @@ final class AppModel: ObservableObject {
     private func pageFinished(_ url: String) {
         if narrator.isReading(url) {
             highlightCurrent()
-        } else if !narrator.isPlaying, let saved = store.page(for: url), saved.position > 0 {
+        } else if let wanted = readWhenLoaded, normalizeForCompare(wanted) == normalizeForCompare(url) {
+            readWhenLoaded = nil
+            Task { await startReading() }
+        } else if !narrator.isPlaying, wantsTextNow(of: url) {
             // The place preview: a page with a saved position shows and highlights
-            // it before Play, as on Android. Same state as Play then pause.
+            // it before Play, as on Android. Same state as Play then pause. The
+            // two-sided layout wants every page's text, to show it beside the page.
             Task { await readShownPage(quiet: true) }
         }
+    }
+
+    private func wantsTextNow(of url: String) -> Bool {
+        if isWide && !paneHidden && (isWebUrl(url) || isManualUrl(url)) { return true }
+        return (store.page(for: url)?.position ?? 0) > 0
+    }
+
+    /// The layout changed between one-sided and two-sided (the phone was opened or
+    /// closed, or the side was hidden or shown). Opened on a page that hasn't been
+    /// read yet, the text side would be empty: read it now.
+    func layoutChanged(wide: Bool) {
+        isWide = wide
+        guard wide, !paneHidden, !narrator.isPlaying, !page.url.isEmpty, !page.isLoading,
+              !narrator.isReading(page.url) || !narrator.hasPage else { return }
+        Task { await readShownPage(quiet: true) }
+    }
+
+    private var isReadingShownPage: Bool { narrator.isReading(page.url) }
+
+    /// A page from a Shortcut: open it and read it aloud.
+    func openAndRead(_ url: String) {
+        guard isWebUrl(url) else { return }
+        if narrator.isReading(url) && narrator.hasPage && isReadingShownPage {
+            Task { await startReading() }
+            return
+        }
+        if narrator.isPlaying { narrator.stop() }
+        readWhenLoaded = url
+        page.load(url)
     }
 
     private func follow(_ url: String) {
@@ -161,12 +206,28 @@ final class AppModel: ObservableObject {
     /// The play button.
     func togglePlay() {
         if narrator.isPlaying { return narrator.pause() }
-        Task {
-            if !narrator.isReading(page.url) || !narrator.hasPage {
-                guard await readShownPage(quiet: false) else { return }
-            }
-            narrator.play(resume: true)
+        Task { await startReading() }
+    }
+
+    /// Reads on from the saved place, loading the page's text first if need be.
+    /// Also what "Continue reading" from the Action button or Siri runs, which
+    /// can be in a just-started app whose last page is still loading. False when
+    /// there was nothing to read.
+    @discardableResult
+    func startReading() async -> Bool {
+        if narrator.isPlaying { return true }
+        // Only for an app that has just started: on a page that is merely still
+        // loading its pictures, Play must not wait (reading it settles for itself).
+        var waited = 0
+        while page.url.isEmpty && waited < 100 {
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            waited += 1
         }
+        if !narrator.isReading(page.url) || !narrator.hasPage {
+            guard await readShownPage(quiet: false) else { return false }
+        }
+        narrator.play(resume: true)
+        return true
     }
 
     /// Reads the shown page's text into the narrator. [quiet] is the place
@@ -230,6 +291,14 @@ final class AppModel: ObservableObject {
     func toggleBookmark() {
         store.toggleBookmark(url: page.url, title: readableTitle(page.title, url: page.url))
     }
+}
+
+/// What the side beside the page shows on a wide screen.
+enum PaneTab: Hashable {
+    /// The text being read, in large type.
+    case text
+    case contents
+    case library
 }
 
 /// The sentence a tap landed in: the Android app's MainViewModel.findSentenceIndex.

@@ -11,3 +11,13 @@
 "address_placeholder" = "Hae tai kirjoita osoite";
 "voice_automatic_detail" = "Paras asennettu ääni kunkin sivun kielelle";
 "voices_hint" = "iPhonen mukana tulevat äänet ovat heikkoja. Parempia voi ladata iPhonen Asetuksista: Käyttöapu, sitten puhutun sisällön asetukset, sitten Äänet. Valitse ääni ja lataa siitä parannettu tai premium-versio. PageVox käyttää sen jälkeen parasta asennettua ääntä.";
+"pane_text" = "Teksti";
+"pane_toggle" = "Näytä tai piilota toinen puoli";
+"intent_continue" = "Jatka lukemista";
+"intent_continue_about" = "Jatkaa siitä, mihin jäit.";
+"intent_pause" = "Keskeytä lukeminen";
+"intent_toggle" = "Toista tai keskeytä lukeminen";
+"intent_read_page" = "Lue sivu ääneen";
+"intent_read_page_about" = "Avaa verkkosivun PageVoxissa ja lukee sen ääneen.";
+"intent_page" = "Sivu";
+"intent_nothing" = "PageVoxissa avoinna olevalla sivulla ei ole luettavaa.";

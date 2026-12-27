@@ -37,11 +37,16 @@ there is no App Store release, and it is installed with a free Apple ID.
   toolbar: iOS stacks its buttons under the clock in iPhone Duo's side column,
   which a hand-drawn bar would leave as an empty strip, and shows an ordinary
   bottom bar elsewhere. The page's background colour continues to every edge.
-  From 600 points wide (an open iPhone Duo, an iPad) there are more buttons, and
-  the library or the contents open beside the page.
+  From 600 points wide (an open iPhone Duo, an iPad) the layout has two sides,
+  which iOS keeps clear of the fold: the page, and beside it the text being read
+  in large type (tap a sentence to read from it), the contents or the library.
+- **Getting pages in**: an app can't be the system's browser without Apple's
+  entitlement, so there is a share-sheet entry (the `PageVoxShare` extension,
+  which opens `pagevox://open?url=…`) and Shortcuts actions (`Intents.swift`):
+  Continue reading, Pause, Play or pause, and Read page aloud. The first three
+  run in the background, so they suit the Action button.
 
-Not carried over: becoming the system's browser for links (Apple's entitlement;
-use `pagevox://open?url=…` from a Shortcut instead), resuming from headphones
+Not carried over: becoming the system's browser for links, resuming from headphones
 after iOS has closed the app, and the Android app's phone-call polling (iOS
 reports calls to the app itself as an interruption).
 

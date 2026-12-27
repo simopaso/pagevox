@@ -11,3 +11,13 @@
 "address_placeholder" = "Suchen oder Adresse eingeben";
 "voice_automatic_detail" = "Die beste installierte Stimme für die Sprache jeder Seite";
 "voices_hint" = "Die mit dem iPhone gelieferten Stimmen sind schwach. Bessere lassen sich in den Einstellungen des iPhones laden: Bedienungshilfen, dann die Einstellungen für gesprochene Inhalte, dann Stimmen. Wähle eine Stimme und lade ihre erweiterte oder Premium-Version. PageVox verwendet danach die beste installierte Stimme.";
+"pane_text" = "Text";
+"pane_toggle" = "Zweite Seite ein- oder ausblenden";
+"intent_continue" = "Weiterlesen";
+"intent_continue_about" = "Liest dort weiter, wo du aufgehört hast.";
+"intent_pause" = "Lesen pausieren";
+"intent_toggle" = "Lesen starten oder pausieren";
+"intent_read_page" = "Seite vorlesen";
+"intent_read_page_about" = "Öffnet eine Webseite in PageVox und liest sie vor.";
+"intent_page" = "Seite";
+"intent_nothing" = "Auf der in PageVox geöffneten Seite gibt es nichts zu lesen.";

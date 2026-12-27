@@ -5,7 +5,7 @@ import SwiftUI
 /// interface are the iPhone's own.
 @main
 struct PageVoxApp: App {
-    @StateObject private var model = AppModel()
+    @StateObject private var model = AppModel.shared
 
     var body: some Scene {
         WindowGroup {
