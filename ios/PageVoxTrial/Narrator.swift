@@ -297,7 +297,7 @@ final class Narrator: NSObject, ObservableObject {
         for narrator: Narrator,
         generation: Int
     ) -> AVAudioPlayerNodeCompletionHandler {
-        return { [weak narrator] _ in
+        return { @Sendable [weak narrator] _ in
             onMain { narrator?.bufferPlayed(generation) }
         }
     }
