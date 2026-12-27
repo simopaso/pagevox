@@ -36,13 +36,15 @@ struct ContentView: View {
                 .toolbar { ReadingToolbar(model: model, wide: wide) }
             }
             .sheet(isPresented: sheetBinding(!wide, \.showLibrary)) {
+                // Full height at once, as on Android: half a sheet of history is
+                // a list to scroll before it is a list to read.
                 NavigationStack { LibraryView(inPanel: false) }
-                    .presentationDetents([.medium, .large])
+                    .presentationDetents([.large])
                     .preferredColorScheme(model.page.systemScheme)
             }
             .sheet(isPresented: sheetBinding(!wide, \.showContents)) {
                 NavigationStack { ContentsView(inPanel: false) }
-                    .presentationDetents([.medium, .large])
+                    .presentationDetents([.large])
                     .preferredColorScheme(model.page.systemScheme)
             }
         }
@@ -91,8 +93,13 @@ struct ContentView: View {
 
 /// The reading controls. Every item is a plain symbol button or menu, which is
 /// what iOS will stack vertically; text or custom-drawn items stay horizontal.
-/// When there isn't room for all, iOS drops the ones with the lowest priority
-/// into an overflow menu, so playing and the menu are marked high.
+///
+/// The column has room for nine on an open iPhone Duo. With ten, iOS moved two of
+/// them (the library and the contents) into an overflow menu of its own, a second
+/// "…" under ours. So there are nine at most: Forward lives in the menu (a swipe
+/// from the screen's edge goes forward too), and our menu has its own symbol,
+/// since iOS keeps "…" for what it overflows itself in a tighter pose. Then the
+/// playing buttons and the menu are the last to go.
 private struct ReadingToolbar: ToolbarContent {
     @ObservedObject var model: AppModel
     let wide: Bool
@@ -102,8 +109,6 @@ private struct ReadingToolbar: ToolbarContent {
             Button(L("nav_back"), systemImage: "chevron.backward") { model.page.goBack() }
                 .disabled(!model.page.canGoBack)
             if wide {
-                Button(L("nav_forward"), systemImage: "chevron.forward") { model.page.goForward() }
-                    .disabled(!model.page.canGoForward)
                 Button(L("menu_up_one_level"), systemImage: "arrow.up") { model.goUp() }
                     .disabled(!model.canGoUp)
                 Button(L("menu_home"), systemImage: "house") { model.goHome() }
@@ -165,6 +170,7 @@ private struct PlayButton: View {
             Label(L("play_pause"), systemImage: model.busy ? "hourglass" : playing ? "pause.fill" : "play.fill")
                 .contentTransition(.symbolEffect(.replace))
         }
+        .sensoryFeedback(.impact(weight: .light), trigger: playing)
         .buttonStyle(.glassProminent)
         .tint(Color(red: 0.34, green: 0.32, blue: 0.84))
         .accessibilityValue(model.busy ? L("loading") : "")
@@ -178,9 +184,9 @@ private struct MoreMenu: View {
 
     var body: some View {
         Menu {
+            Button { model.page.goForward() } label: { Label(L("nav_forward"), systemImage: "chevron.forward") }
+                .disabled(!model.page.canGoForward)
             if compact {
-                Button { model.page.goForward() } label: { Label(L("nav_forward"), systemImage: "chevron.forward") }
-                    .disabled(!model.page.canGoForward)
                 Button { model.goUp() } label: { Label(L("menu_up_one_level"), systemImage: "arrow.up") }
                     .disabled(!model.canGoUp)
                 Button { model.goHome() } label: { Label(L("menu_home"), systemImage: "house") }
@@ -215,14 +221,17 @@ private struct MoreMenu: View {
                                      set: { model.store.continueToNextFile = $0 })) {
                     Label(L("menu_continue_next_file"), systemImage: "text.line.first.and.arrowtriangle.forward")
                 }
-                Picker(selection: Binding(get: { model.store.speechRate }, set: { model.narrator.setRate($0) })) {
+            }
+            // The speeds in a row, one tap each, like the Android menu's buttons;
+            // a submenu was two taps and a scroll.
+            Section(L("menu_reading_speed")) {
+                Picker(L("menu_reading_speed"),
+                       selection: Binding(get: { model.store.speechRate }, set: { model.narrator.setRate($0) })) {
                     ForEach(speechRatePresets, id: \.self) { rate in
                         Text(rate.formatted(.number.precision(.fractionLength(0...2))) + "×").tag(rate)
                     }
-                } label: {
-                    Label(L("menu_reading_speed"), systemImage: "gauge.with.dots.needle.67percent")
                 }
-                .pickerStyle(.menu)
+                .pickerStyle(.palette)
             }
             Section {
                 Button { model.page.load(manualUrl()) } label: { Label(L("menu_user_manual"), systemImage: "book") }
@@ -233,7 +242,7 @@ private struct MoreMenu: View {
                 }
             }
         } label: {
-            Label(L("more_options"), systemImage: "ellipsis")
+            Label(L("more_options"), systemImage: "line.3.horizontal")
         }
     }
 }

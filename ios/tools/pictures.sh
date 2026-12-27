@@ -34,18 +34,84 @@ blank() { # true when the picture is one plain colour: that screen is off
   python3 -c 'import sys; d = open(sys.argv[1], "rb").read()[200:]; sys.exit(len(set(d)) > 4)' "$RUNNER_TEMP/tiny.bmp"
 }
 
-# Device Hub's three buttons under the phone are closed, half open and open. They are
-# found by where they are: the window has the same size on every one of these Macs,
-# and what they are called has already changed once.
+opened() { # true once the inner screen shows something
+  sleep 4
+  xcrun simctl io "$DUO" screenshot --display=primary-1 "$RUNNER_TEMP/inner.png" > /dev/null 2>&1
+  ! blank "$RUNNER_TEMP/inner.png"
+}
+
+# Unfolding the simulated phone is Device Hub's to do, and it has no command for
+# it: only its window. Its three buttons under the phone are closed, half open and
+# open. Three ways of pressing the last one are tried, since the first ones written
+# here did nothing, and what the app offers is printed for the next attempt.
 unfold() {
-  for try in 1 2 3 4 5 6; do
-    osascript -e 'tell application "Device Hub" to activate' -e 'delay 1' \
-      -e 'tell application "System Events" to click at {743, 679}' 2>&1 | tail -1
-    sleep 4
-    xcrun simctl io "$DUO" screenshot --display=primary-1 "$RUNNER_TEMP/inner.png" > /dev/null 2>&1
-    blank "$RUNNER_TEMP/inner.png" || { echo "open"; return; }
-    screencapture -x "$OUT/unfold-$try.png"
-  done
+  osascript <<'S' 2>&1 | head -40
+tell application "System Events"
+  set out to ""
+  repeat with p in (every process whose name contains "Device")
+    set out to out & "process " & (name of p) & ", windows " & (count of windows of p) & linefeed
+  end repeat
+  try
+    tell process "Device Hub"
+      set frontmost to true
+      repeat with m in {"Device", "Controls", "View"}
+        set out to out & m & ": "
+        repeat with i in (every menu item of menu 1 of menu bar item m of menu bar 1)
+          try
+            set out to out & (name of i) & " | "
+          end try
+        end repeat
+        set out to out & linefeed
+      end repeat
+    end tell
+  on error e
+    set out to out & "error: " & e & linefeed
+  end try
+  return out
+end tell
+S
+  echo "1: a click on the button"
+  osascript -e 'tell application "System Events" to tell process "Device Hub" to set frontmost to true' \
+    -e 'delay 1' -e 'tell application "System Events" to click at {743, 679}' 2>&1 | tail -1
+  opened && { echo "open"; return; }
+  screencapture -x "$OUT/unfold-1.png"
+
+  echo "2: a mouse event"
+  cat > "$RUNNER_TEMP/click.swift" <<'S'
+import CoreGraphics
+import Foundation
+let p = CGPoint(x: 743, y: 679)
+CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+usleep(200_000)
+for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+    CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+    usleep(120_000)
+}
+S
+  swift "$RUNNER_TEMP/click.swift" 2>&1 | tail -2
+  opened && { echo "open"; return; }
+  screencapture -x "$OUT/unfold-2.png"
+
+  echo "3: a menu item"
+  osascript <<'S' 2>&1 | tail -3
+tell application "System Events" to tell process "Device Hub"
+  set frontmost to true
+  repeat with m in {"Device", "Controls"}
+    repeat with i in (every menu item of menu 1 of menu bar item m of menu bar 1)
+      try
+        set n to name of i
+        if n is in {"Open", "Opened", "Unfold", "Unfolded", "Fully Open", "Open Device"} then
+          click i
+          return "clicked " & n
+        end if
+      end try
+    end repeat
+  end repeat
+  return "no such menu item"
+end tell
+S
+  opened && { echo "open"; return; }
+  screencapture -x "$OUT/unfold-3.png"
   echo "could not open it"
 }
 

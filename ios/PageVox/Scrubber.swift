@@ -15,9 +15,26 @@ struct Scrubber: View {
             let shown = Int(dragging ?? Double(n.index))
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(n.sectionTitle(at: shown) ?? n.title)
-                        .font(.footnote.weight(.semibold))
-                        .lineLimit(1)
+                    // The heading being read is also the way to the list of them.
+                    Button {
+                        model.showLibrary = false
+                        model.showContents = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(n.sectionTitle(at: shown) ?? n.title)
+                                .font(.footnote.weight(.semibold))
+                                .lineLimit(1)
+                            if !n.sectionStarts.isEmpty {
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(n.sectionStarts.isEmpty)
+                    .accessibilityHint(L("panel_contents"))
                     Spacer(minLength: 8)
                     // Beside the counter, not under the track: the section marks
                     // are there.

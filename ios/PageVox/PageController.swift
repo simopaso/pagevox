@@ -62,6 +62,10 @@ final class PageController: NSObject, ObservableObject {
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.navigationDelegate = self
         webView.uiDelegate = self
+        // Pull down to reload, as in every iPhone browser.
+        let refresh = UIRefreshControl()
+        refresh.addTarget(self, action: #selector(pulled(_:)), for: .valueChanged)
+        webView.scrollView.refreshControl = refresh
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
         tap.cancelsTouchesInView = false
@@ -214,6 +218,11 @@ final class PageController: NSObject, ObservableObject {
 
     private func run(_ script: String) {
         webView.evaluateJavaScript(script, completionHandler: nil)
+    }
+
+    @objc private func pulled(_ control: UIRefreshControl) {
+        webView.reload()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { control.endRefreshing() }
     }
 
     @objc private func tapped(_ g: UITapGestureRecognizer) {
