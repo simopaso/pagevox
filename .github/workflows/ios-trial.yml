@@ -1,0 +1,52 @@
+# Builds the iOS trial app on a GitHub-hosted Mac, unsigned, and uploads it as
+# an .ipa artifact. There is no Mac on the development side: the app is signed
+# with a free Apple ID on the PC when it's installed (see ios/README.md).
+name: iOS trial build
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-trial.yml"
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate the Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build
+        working-directory: ios
+        run: |
+          xcodebuild -version
+          xcodebuild \
+            -project PageVoxTrial.xcodeproj \
+            -scheme PageVoxTrial \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package the .ipa
+        working-directory: ios
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/PageVoxTrial.app Payload/
+          zip -qry PageVoxTrial.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PageVoxTrial-ipa
+          path: ios/PageVoxTrial.ipa
+          retention-days: 30
