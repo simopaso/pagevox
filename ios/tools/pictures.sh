@@ -1,13 +1,12 @@
 #!/bin/bash
 # Pictures of the app in a simulated iPhone Duo, taken on GitHub's Mac: there is no
-# Mac here to look at a layout on. Both of its screens, closed and open, in dark and
-# light, on a page that follows the phone's setting (the manual) and one that is
+# Mac here to look at a layout on. Both of its screens, in dark and light, on a page that follows the phone's setting (the manual) and one that is
 # always light (a plain Wikipedia article).
-#   pictures.sh <folder for the pictures>
+#   pictures.sh <Closed|Open> <folder for the pictures>
 # Run from ios/, after the shared framework, strings and Xcode project are made.
 # A picture that can't be taken is left out rather than failing the build.
 set -uo pipefail
-OUT=$1; mkdir -p "$OUT"
+WAY=$1; OUT=$2; mkdir -p "$OUT"
 APP=fi.paso.pagevox
 WIKI=https://en.wikipedia.org/wiki/Speech_synthesis
 DEVELOPER_DIR=$(xcode-select -p); export DEVELOPER_DIR
@@ -58,20 +57,18 @@ S
 shot() { # name, launch arguments...
   local name=$1; shift
   xcrun simctl launch --terminate-running-process "$DUO" $APP "$@" > /dev/null
-  sleep 9
+  sleep 7
   xcrun simctl io "$DUO" screenshot --display=primary "$OUT/$name-outer.png" 2>&1 | grep -i error
   xcrun simctl io "$DUO" screenshot --display=primary-1 "$OUT/$name-inner.png" 2>&1 | grep -i error
 }
 
-for way in Closed Open; do
-  press "$way"; sleep 3
-  xcrun simctl ui "$DUO" appearance dark
-  shot "$way-dark-manual" -lastUrl "" -prepare YES
-  shot "$way-dark-wiki" -lastUrl "$WIKI" -prepare YES
-  shot "$way-dark-library" -lastUrl "" -show library
-  xcrun simctl ui "$DUO" appearance light
-  shot "$way-light-manual" -lastUrl "" -prepare YES
-done
-screencapture -x "$OUT/desktop.png"
+press "$WAY"; sleep 3
+xcrun simctl ui "$DUO" appearance dark
+shot "$WAY-dark-manual" -lastUrl "" -prepare YES
+shot "$WAY-dark-wiki" -lastUrl "$WIKI" -prepare YES
+shot "$WAY-dark-library" -lastUrl "" -show library
+xcrun simctl ui "$DUO" appearance light
+shot "$WAY-light-manual" -lastUrl "" -prepare YES
+screencapture -x "$OUT/$WAY-desktop.png"
 xcrun simctl spawn "$DUO" log show --last 5m --predicate 'process == "PageVox" AND messageType == fault' 2>/dev/null | tail -20
 ls -la "$OUT"

@@ -1,6 +1,9 @@
-# Builds PageVox for iPhone on a GitHub-hosted Mac, unsigned, and uploads it as
-# an .ipa artifact. There is no Mac on the development side: the app is signed
-# with a free Apple ID on the PC when it's installed (see ios/README.md).
+# Builds PageVox for iPhone on GitHub-hosted Macs, unsigned, and uploads it as an
+# .ipa artifact. There is no Mac on the development side: the app is signed with a
+# free Apple ID on the PC when it's installed (see ios/README.md).
+#
+# "shared" tests and compiles the Kotlin code first; then the app and the pictures
+# of it (closed and open iPhone Duo) are made at the same time, on a Mac each.
 name: iOS build
 
 on:
@@ -16,60 +19,80 @@ on:
       - "app/src/main/res/values*/strings.xml"
       - "app/src/main/assets/**"
 
+permissions:
+  contents: read
+
+# A newer push makes the build of an older one pointless.
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build:
+  shared:
     # The Xcode 27 image (macOS 27, Apple Silicon): macos-26 tops out at Xcode 26.6.
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
-      # The newest Xcode on the runner, not the image's default: the SDK an app is
-      # built with decides its layout on iPhone Duo. With the iOS 26 SDK (the
-      # default here at first) it runs letterboxed in compatibility mode; only the
-      # iOS 27.1 SDK or later fills both displays, and no Info.plist key changes it.
       - name: Select the newest Xcode
-        run: |
-          ls -d /Applications/Xcode_*.app
-          newest=$(ls -d /Applications/Xcode_*.app | grep -E 'Xcode_[0-9.]+\.app$' | sort -V | tail -1)
-          sudo xcode-select -s "$newest"
-          xcodebuild -version
-          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
-          echo "iOS SDK $sdk"
-          if [ "$(printf '%s\n' 27.1 "$sdk" | sort -V | head -1)" != "27.1" ]; then
-            echo "::error::iOS SDK $sdk is older than 27.1: the app would run letterboxed on iPhone Duo"
-            exit 1
-          fi
+        id: xcode
+        run: bash ios/tools/select_xcode.sh
+
+      # The framework from an earlier run, when nothing that goes into it has
+      # changed: not the sources, their tests, the build files, or Xcode. It is
+      # only ever saved after those same tests have passed.
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: ios/shared/build/XCFrameworks/release
+          key: pagevoxcore-${{ steps.xcode.outputs.version }}-${{ hashFiles('ios/shared/*.kts', 'ios/shared/gradle.properties', 'ios/shared/src/**', 'gradle/wrapper/**', 'app/src/main/java/fi/paso/pagevox/**', 'app/src/test/java/fi/paso/pagevox/**') }}
 
       - uses: actions/setup-java@v4
+        if: steps.cache.outputs.cache-hit != 'true'
         with:
           distribution: temurin
           java-version: 17
 
       - uses: gradle/actions/setup-gradle@v4
+        if: steps.cache.outputs.cache-hit != 'true'
 
       # The Android app's text logic and page scripts, compiled for iOS (see
       # ios/shared/build.gradle.kts). Its unit tests run on the iPhone simulator
       # first: Kotlin/Native has its own regex engine, and the narration rules
       # are mostly regexes.
-      - name: Shared code - tests on the iOS simulator, then the framework
+      - name: Tests on the iOS simulator, then the framework
+        if: steps.cache.outputs.cache-hit != 'true'
         run: bash ./gradlew -p ios/shared iosSimulatorArm64Test assemblePageVoxCoreReleaseXCFramework --console=plain
 
-      # The interface's words, from the Android app's translations.
-      - name: Strings from the Android app
-        run: python3 ios/tools/android_strings.py
+      - name: Pack the framework
+        run: tar -czf "$RUNNER_TEMP/core.tgz" -C ios/shared/build/XCFrameworks/release PageVoxCore.xcframework
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core
+          path: ${{ runner.temp }}/core.tgz
+          retention-days: 1
+          compression-level: 0
 
-      - name: Generate the Xcode project
-        working-directory: ios
-        run: xcodegen generate
+  app:
+    needs: shared
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select the newest Xcode
+        run: bash ios/tools/select_xcode.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: core
+          path: ${{ runner.temp }}
+      - name: Make the Xcode project
+        run: bash ios/tools/make_project.sh
 
       - name: Build
         working-directory: ios
         run: |
-          xcodebuild -version
           xcodebuild \
             -project PageVox.xcodeproj \
             -scheme PageVox \
@@ -93,17 +116,33 @@ jobs:
           path: ios/PageVox.ipa
           retention-days: 30
 
-      # What it looks like, in a simulated iPhone Duo. After the .ipa, and never
-      # failing the build: the app is the point, the pictures are a check.
+  # What it looks like in a simulated iPhone Duo. It never fails the build: the
+  # app is the point, the pictures are a check.
+  pictures:
+    needs: shared
+    runs-on: xcode-27
+    timeout-minutes: 20
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        pose: [Closed, Open]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select the newest Xcode
+        run: bash ios/tools/select_xcode.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: core
+          path: ${{ runner.temp }}
+      - name: Make the Xcode project
+        run: bash ios/tools/make_project.sh
       - name: Pictures
-        continue-on-error: true
-        timeout-minutes: 15
         working-directory: ios
-        run: bash tools/pictures.sh "$RUNNER_TEMP/pictures"
-
+        run: bash tools/pictures.sh ${{ matrix.pose }} "$RUNNER_TEMP/pictures"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: pictures
+          name: pictures-${{ matrix.pose }}
           path: ${{ runner.temp }}/pictures
           retention-days: 14
