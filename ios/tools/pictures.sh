@@ -159,6 +159,36 @@ if [ "$WAY" = Closed ]; then
   shot "$WAY-light-voices" -lastUrl "" -selectedVoice "kokoro:am_puck" -show voices
   shot "$WAY-light-settings" -lastUrl "" -hideNowPlaying YES -show settings
 fi
+# Does an answer given to a site outlast the app? A page that remembers a visit in
+# a cookie with no date, as an age check does, opened twice with the app ended in
+# between: the second picture has to say "kept". It also says what became of the
+# page's two kinds of storage, which are WebKit's own to keep or drop.
+if [ "$WAY" = Closed ]; then
+  mkdir -p "$RUNNER_TEMP/site"
+  cat > "$RUNNER_TEMP/site/gate.html" <<'HTML'
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Gate</title>
+<body style="font: 26px -apple-system; padding: 90px 24px">
+<h1 id="a"></h1><p id="b"></p><p id="c"></p>
+<script>
+var had = /(^|; )gate=ok/.test(document.cookie);
+var hadS = sessionStorage.getItem('gate') === 'ok', hadL = localStorage.getItem('gate') === 'ok';
+document.cookie = 'gate=ok; path=/';
+sessionStorage.setItem('gate', 'ok'); localStorage.setItem('gate', 'ok');
+document.getElementById('a').textContent = 'Session cookie: ' + (had ? 'kept' : 'new');
+document.getElementById('b').textContent = 'sessionStorage: ' + (hadS ? 'kept' : 'new');
+document.getElementById('c').textContent = 'localStorage: ' + (hadL ? 'kept' : 'new');
+</script>
+HTML
+  python3 -m http.server 8765 --bind 127.0.0.1 --directory "$RUNNER_TEMP/site" > /dev/null 2>&1 &
+  SITE=$!
+  sleep 1
+  shot "$WAY-light-cookie-first" -lastUrl "http://127.0.0.1:8765/gate.html"
+  echo "--- cookies, first visit"; applog 30 | grep -i "cookie"
+  shot "$WAY-light-cookie-again" -lastUrl "http://127.0.0.1:8765/gate.html"
+  echo "--- cookies, after the app was ended"; applog 30 | grep -i "cookie"
+  kill $SITE
+fi
 # Opening the phone with the app running: the layout changes from one side to two
 # under a page that is already loaded, and the page has to come along.
 if [ "$WAY" = Closed ]; then

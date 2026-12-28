@@ -39,6 +39,11 @@ there is no App Store release, and it is installed with a free Apple ID.
 - **A private lock screen.** Settings can hide what is being read from the
   system's player: the lock screen, Control Center, a car and a watch then get
   the app's name and the progress, and no title, section, site or picture.
+- **Cookies that outlast the app.** WebKit drops every cookie without an expiry
+  date when the app's process ends, which on an iPhone is whenever iOS wants the
+  memory, so a site's age check or sign-in came back after any longer break.
+  `SessionCookies.swift` writes them to a file and puts them back before the
+  first page loads, which is what Android's web view does by itself.
 - **The browser**: WKWebView, with sign-in popups opened in the same view,
   HTTP sign-in prompts, other apps' links handed to the system, downloads
   handed to Safari, text size, find in page, and dark pages by inversion (WebKit

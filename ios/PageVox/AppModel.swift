@@ -67,7 +67,16 @@ final class AppModel: ObservableObject {
                 .store(in: &bag)
         }
         applyPageSettings()
-        page.load(store.startUrl)
+        // The first page waits for the cookies that iOS dropped when the app last
+        // ended (SessionCookies.swift), or a site's age check or sign-in would
+        // have been asked again by the time they are back. A Shortcut may have
+        // opened a page of its own meanwhile: then that one stays.
+        let first = store.startUrl
+        SessionCookies.shared.onLog = { [weak self] in self?.narrator.note($0) }
+        SessionCookies.shared.restore { [weak self] in
+            guard let self, self.page.webView.url == nil, !self.page.webView.isLoading else { return }
+            self.page.load(first)
+        }
         #if DEBUG
         // For the pictures (ios/tools/pictures.sh): "-show library", "-prepare YES".
         let demo = UserDefaults.standard
@@ -317,6 +326,7 @@ final class AppModel: ObservableObject {
 
     func sceneActive(_ active: Bool) {
         appActive = active
+        if !active { SessionCookies.shared.saveNow() }
         if active {
             page.updateColors()
             highlightCurrent()

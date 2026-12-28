@@ -122,6 +122,7 @@ struct SettingsView: View {
         .alert(L("clear_site_data_title"), isPresented: $confirmClear) {
             Button(L("cancel"), role: .cancel) {}
             Button(L("clear_site_data_confirm"), role: .destructive) {
+                SessionCookies.shared.forget()
                 WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
                                                         modifiedSince: .distantPast) {}
             }
