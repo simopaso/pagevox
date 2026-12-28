@@ -41,6 +41,26 @@ struct Scrubber: View {
                     .disabled(n.sectionStarts.isEmpty)
                     .accessibilityHint(L("panel_contents"))
                     Spacer(minLength: 8)
+                    // A set sleep timer shows where the eye already is; a tap
+                    // takes it off.
+                    if n.sleep != .off {
+                        Button { n.setSleep(.off) } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "moon.zzz.fill")
+                                if let minutes = n.sleepMinutesLeft {
+                                    Text(verbatim: "\(minutes)").monospacedDigit()
+                                }
+                            }
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.accentColor.opacity(0.18), in: .capsule)
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(sleepStatus(n) ?? I("sleep_timer"))
+                        .accessibilityHint(I("sleep_off"))
+                    }
                     // Beside the counter, not under the track: the section marks
                     // are there.
                     Text(L("sentence_counter", shown + 1, count) + " · " +

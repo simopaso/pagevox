@@ -31,6 +31,8 @@ private final class RenderJob {
     /// How long Kokoro may take over it before the phone's voice reads it.
     let limit: TimeInterval
     let attempt: Int
+    /// Made ahead of the voice at low priority (see renderNeural).
+    let economy: Bool
     let started = Date()
     var buffers = 0
     var lastBuffer = Date()
@@ -39,12 +41,14 @@ private final class RenderJob {
     /// When the synthesizer's delegate said the utterance was finished.
     var finishedAt: Date?
 
-    init(index: Int, token: Int, utterance: AVSpeechUtterance?, attempt: Int, limit: TimeInterval = 0) {
+    init(index: Int, token: Int, utterance: AVSpeechUtterance?, attempt: Int, limit: TimeInterval = 0,
+         economy: Bool = false) {
         self.index = index
         self.token = token
         self.utterance = utterance
         self.attempt = attempt
         self.limit = limit
+        self.economy = economy
     }
 }
 
@@ -135,6 +139,13 @@ final class SpeechPlayer {
     private var neuralCount = 0
     private var neuralFailures = 0
     private var neuralSlow = 0
+    /// Kokoro's sentences are all made at full speed from now on: making them at
+    /// low priority turned out too slow on this phone (see renderNeural). For as
+    /// long as the app runs.
+    private var eager = false
+    /// The low-priority sentence in hand has been hurried along.
+    private var rushed = false
+    private var economySlow = 0
     private let lookahead = 2
     private let headingPause = 0.4
     /// Kokoro's sentences end where the last sound does; the phone's voices leave
@@ -164,6 +175,13 @@ final class SpeechPlayer {
             timePitch.rate = r
             timePitch.bypass = abs(r - 1) < 0.01
         }
+    }
+
+    /// How loud the reading is, 0 to 1, beside the phone's own volume: the sleep
+    /// timer's fade.
+    var volume: Float {
+        get { engine.mainMixerNode.outputVolume }
+        set { engine.mainMixerNode.outputVolume = min(max(newValue, 0), 1) }
     }
 
     /// Plays [items] from [index], replacing whatever was queued.
@@ -229,6 +247,12 @@ final class SpeechPlayer {
     }
 
     private func halt() {
+        // A sentence that was being made at low priority can't be stopped once
+        // the model has it, and the next one waits behind it: after a tap or a
+        // skip that next one is wanted now, so the old one is hurried out of the way.
+        if let job, job.economy, !rushed, let making = neuralTask {
+            Task(priority: .userInitiated) { await making.value }
+        }
         generation += 1
         timer?.cancel()
         timer = nil
@@ -286,9 +310,20 @@ final class SpeechPlayer {
         let token = jobToken, gen = generation, target = format, tail = neuralTail
         // Kokoro makes speech many times faster than it is spoken. A sentence that
         // isn't there in the time it would take to say twice over isn't coming.
+        //
+        // That is processor work, and the largest thing the app spends the battery
+        // on. In steady reading the sentence being made is two ahead of the one
+        // being spoken: there is a whole sentence of time in hand, so it is made
+        // at low priority, which iOS runs at a gentler pace for far less energy.
+        // A sentence that is needed now (the first of a queue, one the voice has
+        // nearly caught up with) is made at full speed. And if the gentle pace
+        // turns out to take more than half the time the sentence takes to say,
+        // it is given up for good ([eager]): it must never be heard.
+        let economy = !eager && idx >= playingIndex + lookahead
+        rushed = false
         job = RenderJob(index: idx, token: token, utterance: nil, attempt: 0,
-                        limit: min(40, max(12, Double(text.count) * 0.1)))
-        neuralTask = Task { [weak self] in
+                        limit: min(40, max(12, Double(text.count) * 0.1)), economy: economy)
+        neuralTask = Task(priority: economy ? .utility : .userInitiated) { [weak self] in
             let began = Date()
             do {
                 let out = try await KokoroVoices.shared.synthesize(text, voice: name)
@@ -310,10 +345,20 @@ final class SpeechPlayer {
         neuralFailures = 0
         neuralCount += 1
         // The first few, for Settings → Diagnostics: how fast this phone makes them.
-        if neuralCount <= 5 {
-            onLog?(String(format: "Kokoro %d: %.1f s of speech in %.1f s, peak %.2f", job.index + 1, speech, took, peak))
+        if neuralCount <= 8 {
+            onLog?(String(format: "Kokoro %d: %.1f s of speech in %.1f s%@, peak %.2f", job.index + 1, speech, took,
+                          job.economy ? " at low priority" : "", peak))
         }
-        if took > speech && took > 2 {
+        if job.economy {
+            // Twice in a row, so that one short heading (little speech, and a
+            // fixed cost to make anything at all) doesn't decide it.
+            economySlow = took > speech * 0.5 && took > 1.5 ? economySlow + 1 : 0
+            if economySlow >= 2 {
+                eager = true
+                onLog?(String(format: "Kokoro: low priority is too slow here (%.1f s for %.1f s of speech), full speed from now on",
+                              took, speech))
+            }
+        } else if took > speech && took > 2 {
             neuralSlow += 1
             if neuralSlow >= 3 {
                 neuralSlow = 0
@@ -342,8 +387,11 @@ final class SpeechPlayer {
         neuralTask?.cancel()
         neuralTask = nil
         // Whatever it is stuck on keeps the model busy, so the next sentences would
-        // wait behind it: a long rest, not a retry.
-        KokoroVoices.shared.rest(1800, because: "sentence \(job.index + 1) took too long")
+        // wait behind it: a long rest, not a retry. Unless it was only being made
+        // at low priority: then that is what goes, and the rest is a short one.
+        if job.economy { eager = true }
+        KokoroVoices.shared.rest(job.economy ? 45 : 1800,
+                                 because: "sentence \(job.index + 1) took too long" + (job.economy ? " at low priority" : ""))
         self.job = nil
         renderNext(neural: false)
     }
@@ -461,7 +509,25 @@ final class SpeechPlayer {
             playingIndex += 1
             onSentenceStart?(playingIndex)
         }
+        hurryIfNeeded()
         renderNext()
+    }
+
+    /// The voice is catching up with a Kokoro sentence that is being made at low
+    /// priority. With one sentence left in hand, the making is hurried: a task
+    /// that a more urgent one waits for is raised to its priority. If the voice
+    /// has reached the sentence itself, there was a silence, and low priority has
+    /// had its chance.
+    private func hurryIfNeeded() {
+        guard let job, job.economy else { return }
+        if job.index <= playingIndex, !eager {
+            eager = true
+            onLog?("Kokoro: the voice had to wait for sentence \(job.index + 1), made at low priority; full speed from now on")
+        }
+        if job.index <= playingIndex + 1, !rushed, let making = neuralTask {
+            rushed = true
+            Task(priority: .userInitiated) { await making.value }
+        }
     }
 
     /// Something a voice did that it shouldn't have, for Settings → Diagnostics.

@@ -44,6 +44,28 @@ there is no App Store release, and it is installed with a free Apple ID.
   memory, so a site's age check or sign-in came back after any longer break.
   `SessionCookies.swift` writes them to a file and puts them back before the
   first page loads, which is what Android's web view does by itself.
+- **A pronunciation list.** Settings holds "say this as that" for names and
+  words a voice gets wrong. It changes only the text handed to the voice (the
+  matching rules are in `shared/.../Pronunciation.kt`, unit-tested), so the
+  highlight and tap-to-read still go by the page's own words.
+- **A sleep timer**, in the menu: 15 to 60 minutes, or the end of the page. A
+  timed stop fades over its last half minute and puts the place back to where
+  the fade began. At the end of a page the next chapter is still opened, but
+  not read, so the next day starts there.
+- **A series shelf.** The library groups pages that are parts of one story:
+  addresses that differ only in a small number (`chapter-7`, `part-07.html`,
+  `/s/123/7/title`, `?chapter=7`), or text files of one folder
+  (`shared/.../Series.kt`, unit-tested). A row shows the part reading is at and
+  goes on with it, or with the next part once that one has been read to its
+  end. A long number is taken for an id, not a part, so a news site's articles
+  don't become a series.
+- **Battery.** What costs most is making Kokoro's speech on the processor, so
+  sentences made ahead of the voice are made at low priority, and at full speed
+  only when the voice is about to need them (and for good if low priority proves
+  too slow on the phone). The reading position is written to storage at most
+  every quarter of a minute while reading goes on, not at every sentence;
+  nothing is redrawn while the app is off the screen; and the page's picture
+  isn't downloaded when the lock screen hides the page.
 - **The browser**: WKWebView, with sign-in popups opened in the same view,
   HTTP sign-in prompts, other apps' links handed to the system, downloads
   handed to Safari, text size, find in page, and dark pages by inversion (WebKit

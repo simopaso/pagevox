@@ -128,8 +128,13 @@ xcrun simctl ui "$DUO" appearance dark
 shot "$WAY-dark-manual" -lastUrl "" -prepare YES
 shot "$WAY-dark-wiki" -lastUrl "$WIKI" -prepare YES
 shot "$WAY-dark-library" -lastUrl "" -show library
+# The series shelf, on a library that has two stories in parts ("-demo YES" puts
+# them there, with a pronunciation list), and the sleep timer's mark on the scrubber.
+shot "$WAY-dark-series" -lastUrl "" -demo YES -show series
 xcrun simctl ui "$DUO" appearance light
-shot "$WAY-light-manual" -lastUrl "" -prepare YES
+shot "$WAY-light-manual" -lastUrl "" -prepare YES -sleep 30
+shot "$WAY-light-series" -lastUrl "" -demo YES -show series
+shot "$WAY-light-history" -lastUrl "" -show library
 screencapture -x "$OUT/$WAY-desktop.png"
 applog() { cat "$(xcrun simctl get_app_container "$DUO" $APP data)/Documents/pvlog.txt" 2>&1 | tail -${1:-80}; }
 echo "--- colours"; applog | grep colors | cut -c8- | sort | uniq -c
@@ -141,6 +146,16 @@ if [ "$WAY" = Closed ]; then
   xcrun simctl launch --terminate-running-process "$DUO" $APP -lastUrl "" -play YES > /dev/null
   sleep 50
   echo "--- reading"; applog 60 | grep -v colors
+fi
+# The sleep timer and the pronunciation list, on the same page: a timer of one
+# minute fades for its last half and then stops the reading, and the place goes
+# back to where the fade began; the list changes what is said in the sentences
+# that name the app. All of it is in the log.
+if [ "$WAY" = Closed ]; then
+  xcrun simctl launch --terminate-running-process "$DUO" $APP -lastUrl "" -demo YES -sleep 1 -play YES > /dev/null
+  sleep 80
+  echo "--- sleep timer and pronunciation"; applog 60 | grep -v colors
+  shot "$WAY-light-pronunciation" -lastUrl "" -demo YES -show pronunciation
 fi
 # The same with a Kokoro voice chosen, on a long page. The phone's voice reads while
 # the models download (about 150 MB) and load; then the log has "Kokoro: ready" and

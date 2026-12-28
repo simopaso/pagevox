@@ -21,7 +21,11 @@ final class Narrator: ObservableObject {
     @Published private(set) var sectionStarts: [Int] = []
     @Published private(set) var sectionTitles: [String] = []
     @Published private(set) var index = 0
-    @Published private(set) var isPlaying = false
+    @Published private(set) var isPlaying = false {
+        didSet { if isPlaying != oldValue { KokoroVoices.shared.reading = isPlaying } }
+    }
+    /// The sleep timer: when reading is to stop by itself.
+    @Published private(set) var sleep: SleepChoice = .off
     /// Reading moved on to a chapter by itself; the screen loads it to follow.
     @Published private(set) var advancedTo: String?
     @Published private(set) var log: [String] = []
@@ -32,6 +36,17 @@ final class Narrator: ObservableObject {
     private(set) var nextUrl: String?
     /// The cleaned text the voice reads, at the same indices as [display].
     private var spoken: [String] = []
+    /// [spoken] with the user's pronunciation list applied: what the voice is
+    /// handed. Made once per page and per change of the list, not per play.
+    private var voiced: [String] = []
+    private var voicedWith: [Pronunciation] = []
+    /// When a timed sleep timer runs out.
+    private(set) var sleepEndsAt: Date?
+    private var sleepTask: Task<Void, Never>?
+    /// The sentence that was being read when the sleep timer began to fade.
+    private var fadeFrom: Int?
+    /// The last half minute before a timed stop gets quieter and quieter.
+    private static let sleepFade: TimeInterval = 30
     private var durationsMs: [Int64] = []
     private var imageUrl: String?
     private var artwork: MPMediaItemArtwork?
@@ -121,7 +136,12 @@ final class Narrator: ObservableObject {
         imageUrl = isWebUrl(ex.image) ? ex.image : nil
         durationsMs = n.display.map(Narrator.estimateMs)
         sourceChars = ex.chars
+        applyPronunciations()
+        store.setNext(url: url, next: nextUrl)
         index = min(startAt ?? savedPlace(for: url), max(0, display.count - 1))
+        // A sleep timer's fade that runs over a chapter's end goes back to a
+        // place in the new chapter, not to the old one's sentence number.
+        if fadeFrom != nil { fadeFrom = index }
         note("Page: \(display.count) sentences, \(sectionStarts.count) sections, language \(language ?? "-")")
         loadArtwork()
         updateNowPlaying()
@@ -140,6 +160,25 @@ final class Narrator: ObservableObject {
                                           sentenceCount: Int32(p.sentenceCount), sentences: display))
     }
 
+    /// The pronunciation list over the page's sentences.
+    private func applyPronunciations() {
+        let list = store.pronunciations.filter { !$0.word.trimmingCharacters(in: .whitespaces).isEmpty }
+        voicedWith = store.pronunciations
+        voiced = list.isEmpty ? spoken
+            : TextCore.shared.pronounce(texts: spoken, words: list.map(\.word), sayAs: list.map(\.sayAs))
+        if !list.isEmpty, voiced.count == spoken.count {
+            let changed = zip(voiced, spoken).filter { $0 != $1 }.count
+            note("Pronunciation: \(list.count) entries, \(changed) of \(spoken.count) sentences said differently")
+        }
+    }
+
+    /// The list was edited: the sentence being read starts again as it now sounds.
+    func pronunciationsChanged() {
+        guard store.pronunciations != voicedWith else { return }
+        applyPronunciations()
+        if isPlaying { play(from: index) }
+    }
+
     /// The UI followed a chapter change; nothing more to follow.
     func followedAdvance() { advancedTo = nil }
 
@@ -152,6 +191,9 @@ final class Narrator: ObservableObject {
         guard !spoken.isEmpty else { return }
         activateSession()
         var start = min(from ?? index, spoken.count - 1)
+        // A jump made during the sleep timer's fade is where the fade now began:
+        // the timer must not undo it when it stops the reading.
+        if from != nil, fadeFrom != nil { fadeFrom = start }
         if resume, from == nil, let last = store.lastSpokenAt {
             let breakMs = Int64(Date().timeIntervalSince(last) * 1000)
             start = Int(TextCore.shared.rewind(index: Int32(start), breakMs: breakMs,
@@ -162,6 +204,7 @@ final class Narrator: ObservableObject {
         // a tapped sentence would be rewound as well.
         store.lastSpokenAt = Date()
         speech.rate = Float(store.speechRate)
+        if fadeFrom == nil { speech.volume = 1 }
         isPlaying = true
         pausedByInterruption = false
         if from == nil && start == index && speech.resume() {
@@ -178,7 +221,9 @@ final class Narrator: ObservableObject {
             who = "Kokoro \(name)" + (KokoroVoices.shared.isUsable ? "" : ", not ready") + "; behind it \(who)"
         }
         note("Voice: \(who), text looks \(detectedLanguage ?? "-"), speed \(store.speechRate)")
-        let items = spoken.indices.map { SpeechItem(text: spoken[$0], pauseBefore: sectionStarts.contains($0)) }
+        let texts = voiced.count == spoken.count ? voiced : spoken
+        let headings = Set(sectionStarts)
+        let items = texts.indices.map { SpeechItem(text: texts[$0], pauseBefore: headings.contains($0)) }
         speech.start(items: items, at: start, voice: voice)
     }
 
@@ -186,8 +231,12 @@ final class Narrator: ObservableObject {
         guard isPlaying else { return }
         isPlaying = false
         speech.pause()
+        // A fade that was under way ends here: the next Play is at full volume.
+        fadeFrom = nil
+        speech.volume = 1
         store.lastSpokenAt = Date()
         persist(index)
+        store.flush()
         note("Paused at \(index + 1)")
         updateNowPlaying()
     }
@@ -198,7 +247,80 @@ final class Narrator: ObservableObject {
         if isPlaying { persist(index) }
         isPlaying = false
         speech.stop()
+        store.flush()
         updateNowPlaying()
+    }
+
+    // MARK: - Sleep timer
+
+    /// Stops reading by itself: after so many minutes, with the last half minute
+    /// fading out, or at the end of the page being read. One use: it is off again
+    /// once it has stopped the reading. The minutes run by the clock, paused or
+    /// not, as a kitchen timer does.
+    func setSleep(_ choice: SleepChoice) {
+        sleepTask?.cancel()
+        sleepTask = nil
+        fadeFrom = nil
+        speech.volume = 1
+        sleep = choice
+        sleepEndsAt = nil
+        switch choice {
+        case .off: note("Sleep timer: off")
+        case .endOfPage: note("Sleep timer: at the end of this page")
+        case .minutes(let minutes):
+            note("Sleep timer: \(minutes) min")
+            let end = Date().addingTimeInterval(Double(minutes) * 60)
+            sleepEndsAt = end
+            sleepTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    guard let self else { return }
+                    let left = end.timeIntervalSinceNow
+                    if left <= 0 { return self.sleepNow() }
+                    if left > Narrator.sleepFade {
+                        // Looked at again at least every 20 s, in case the
+                        // phone's clock and the wait disagree.
+                        try? await Task.sleep(nanoseconds: UInt64(min(left - Narrator.sleepFade, 20) * 1_000_000_000))
+                    } else {
+                        self.fade(left)
+                        try? await Task.sleep(nanoseconds: 500_000_000)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Minutes until a timed sleep timer stops the reading, rounded up.
+    var sleepMinutesLeft: Int? {
+        guard let end = sleepEndsAt else { return nil }
+        return max(1, Int((end.timeIntervalSinceNow / 60).rounded(.up)))
+    }
+
+    private func fade(_ left: TimeInterval) {
+        guard isPlaying else { return }
+        if fadeFrom == nil {
+            fadeFrom = index
+            note("Sleep timer: fading out from \(index + 1)")
+        }
+        speech.volume = Float(max(0.04, left / Narrator.sleepFade))
+    }
+
+    private func sleepNow() {
+        let from = fadeFrom
+        sleepTask = nil
+        sleepEndsAt = nil
+        fadeFrom = nil
+        sleep = .off
+        guard isPlaying else {
+            speech.volume = 1
+            // Paused by a phone call: reading must not start again after it.
+            pausedByInterruption = false
+            return note("Sleep timer: ran out while reading was paused")
+        }
+        note("Sleep timer: stopping")
+        pause()
+        // Back to where the fade began: the last half minute was heard half
+        // asleep, if at all. Also the start of that sentence, not its middle.
+        seek(to: from ?? index)
     }
 
     func skipSentence(_ delta: Int) {
@@ -271,6 +393,8 @@ final class Narrator: ObservableObject {
     // MARK: - End of page, next chapter
 
     private func pageFinished() {
+        // With the sleep timer set to the end of the page, the next chapter is
+        // still found and opened, so that tomorrow starts there: but not read.
         guard store.continueToNextFile, let url = pageUrl else { return finish() }
         // The engine keeps running while the next chapter loads, so the app stays
         // a playing audio app with the screen off, as the Android service keeps
@@ -303,19 +427,30 @@ final class Narrator: ObservableObject {
     private func adoptChapter(url: String, title: String, extraction: Extraction) {
         guard isPlaying else { return }
         note("Next chapter: \(url)")
+        let asleep = sleep == .endOfPage
         isPlaying = false
+        if let old = pageUrl { store.markDone(url: old) }
         store.addHistory(url: url, title: readableTitle(title, url: url))
         setPage(url: url, title: title, extraction: extraction, startAt: 0)
         advancedTo = url
-        play(from: 0)
+        guard asleep else { return play(from: 0) }
+        sleep = .off
+        speech.stop()
+        persist(0)
+        store.flush()
+        note("Sleep timer: stopped at the start of the next chapter")
+        updateNowPlaying()
     }
 
     /// The end of the page: a finished page starts from the top next time.
     private func finish() {
         isPlaying = false
         speech.stop()
+        if sleep == .endOfPage { sleep = .off }
         index = 0
         persist(0)
+        if let url = pageUrl { store.markDone(url: url) }
+        store.flush()
         note("Finished")
         updateNowPlaying()
     }
@@ -328,6 +463,10 @@ final class Narrator: ObservableObject {
             // Spoken audio with no mixing options: that is what makes this the
             // "now playing" app, and what lets other audio pause us.
             try session.setCategory(.playback, mode: .spokenAudio, options: [])
+            // Speech needs no quick response from the sound hardware, and the
+            // fewer times a second it asks for sound, the less power it takes. iOS
+            // gives what the output allows, which may be less than asked.
+            try? session.setPreferredIOBufferDuration(0.09)
             try session.setActive(true)
         } catch {
             note("Audio session failed: \(error.localizedDescription)")
@@ -368,6 +507,7 @@ final class Narrator: ObservableObject {
                 pausedByInterruption = true
                 store.lastSpokenAt = Date()
                 persist(index)
+                store.flush()
                 updateNowPlaying()
             }
         case .ended?:
@@ -439,7 +579,10 @@ final class Narrator: ObservableObject {
     }
 
     /// After a setting that changes what the system's player shows.
-    func refreshNowPlaying() { updateNowPlaying() }
+    func refreshNowPlaying() {
+        if artwork == nil { loadArtwork() }
+        updateNowPlaying()
+    }
 
     private func updateNowPlaying() {
         let center = MPNowPlayingInfoCenter.default()
@@ -500,7 +643,9 @@ final class Narrator: ObservableObject {
     /// The page's lead image (og:image), or the app's own. http(s) only.
     private func loadArtwork() {
         artwork = nil
-        guard let s = imageUrl, let u = URL(string: s) else { return }
+        // Not fetched at all while the lock screen hides the page: a picture
+        // nobody is shown is a download per chapter for nothing, all night.
+        guard !store.hideNowPlaying, let s = imageUrl, let u = URL(string: s) else { return }
         let page = pageUrl
         Task { [weak self] in
             guard let (data, _) = try? await URLSession.shared.data(from: u), data.count < 8 * 1024 * 1024,
@@ -518,6 +663,17 @@ final class Narrator: ObservableObject {
         log.append("\(Self.clock.string(from: Date())) \(message)")
         if log.count > 400 { log.removeFirst(log.count - 400) }
     }
+}
+
+/// When the sleep timer stops the reading.
+enum SleepChoice: Hashable {
+    case off
+    case minutes(Int)
+    /// When the page being read has been read to its end.
+    case endOfPage
+
+    /// What the menu offers.
+    static let choices: [SleepChoice] = [.off, .minutes(15), .minutes(30), .minutes(45), .minutes(60), .endOfPage]
 }
 
 /// For the reading test in the simulator (ios/tools/pictures.sh): what happened,

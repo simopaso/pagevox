@@ -1,5 +1,6 @@
 import Combine
 import SwiftUI
+import UIKit
 
 /// What ties the page on screen to the reading: the Android app's MainViewModel
 /// and the reading half of MainScreen.
@@ -36,6 +37,11 @@ final class AppModel: ObservableObject {
     /// The chapter reading moved on to, until the page on screen commits it.
     private var following: String?
     private var appActive = true
+    /// Off the screen altogether (locked, or another app in front), where nothing
+    /// that is drawn can be seen.
+    private var inBackground = false
+    private var redrawOwed = false
+    private var observers: [NSObjectProtocol] = []
 
     private init() {
         let store = Store()
@@ -63,9 +69,15 @@ final class AppModel: ObservableObject {
                           narrator.objectWillChange.eraseToAnyPublisher(),
                           page.objectWillChange.eraseToAnyPublisher()] {
             publisher.receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in MainActor.assumeIsolated { self?.objectWillChange.send() } }
+                .sink { [weak self] _ in MainActor.assumeIsolated { self?.partChanged() } }
                 .store(in: &bag)
         }
+        // Closed from the app switcher in the middle of a reading: the position
+        // that was waiting to be written (Store.flush) is written.
+        observers.append(NotificationCenter.default.addObserver(
+            forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.store.flush() }
+            })
         applyPageSettings()
         // The first page waits for the cookies that iOS dropped when the app last
         // ended (SessionCookies.swift), or a site's age check or sign-in would
@@ -91,11 +103,13 @@ final class AppModel: ObservableObject {
             }
         }
         switch demo.string(forKey: "show") {
-        case "library": showLibrary = true
+        case "library", "series": showLibrary = true
         case "contents": showContents = true
-        case "settings", "voices": showSettings = true
+        case "settings", "voices", "pronunciation": showSettings = true
         default: break
         }
+        // "-sleep 1": the sleep timer, set as the menu would set it.
+        if demo.integer(forKey: "sleep") > 0 { narrator.setSleep(.minutes(demo.integer(forKey: "sleep"))) }
         if demo.bool(forKey: "prepare") {
             Task {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -324,12 +338,33 @@ final class AppModel: ObservableObject {
         page.highlight(narrator.display[narrator.index])
     }
 
-    func sceneActive(_ active: Bool) {
+    func sceneChanged(_ phase: ScenePhase) {
+        let active = phase == .active
         appActive = active
-        if !active { SessionCookies.shared.saveNow() }
+        inBackground = phase == .background
+        if !active {
+            SessionCookies.shared.saveNow()
+            store.flush()
+        }
+        if !inBackground && redrawOwed {
+            redrawOwed = false
+            objectWillChange.send()
+        }
         if active {
             page.updateColors()
             highlightCurrent()
+        }
+    }
+
+    /// The store, the narrator or the page changed: the views drawn from this
+    /// model are told. Not while the app is off the screen: with the phone locked
+    /// that was every view worked out again at every sentence, all night, for
+    /// nobody. They are told once when the app comes back.
+    private func partChanged() {
+        if inBackground {
+            redrawOwed = true
+        } else {
+            objectWillChange.send()
         }
     }
 

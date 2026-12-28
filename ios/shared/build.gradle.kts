@@ -45,6 +45,8 @@ kotlin {
             kotlin.include(sharedFromAndroid.map { "fi/paso/pagevox/" + it.removeSuffix(".kt") + "Test.kt" })
             // (PageScriptSourcesTest.kt doesn't exist: the scripts need a browser.)
             kotlin.include("org/junit/**")
+            // The tests of what only the iPhone app uses (series, pronunciation).
+            kotlin.include("fi/paso/pagevox/shared/**")
             dependencies {
                 implementation(kotlin("test"))
             }

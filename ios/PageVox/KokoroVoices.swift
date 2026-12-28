@@ -78,6 +78,11 @@ final class KokoroVoices: ObservableObject {
     private var restUntil = Date.distantPast
     private var failedAt = Date.distantPast
     private var inFlight = 0
+    /// The "a sentence is being made" mark is on disk (see synthesize).
+    private var marked = false
+    /// Reading is going on, as the narrator says. Between two sentences of a
+    /// reading the mark stays where it is.
+    var reading = false { didSet { settle() } }
     private var preview: AVAudioPlayer?
     private let defaults = UserDefaults.standard
     private static let downloadedKey = "kokoroDownloaded"
@@ -179,17 +184,29 @@ final class KokoroVoices: ObservableObject {
     /// can't say it; the caller reads it with the phone's voice then.
     func synthesize(_ text: String, voice: String) async throws -> (samples: [Float], rate: Int) {
         guard let manager else { throw NotLoaded() }
-        // On disk while a sentence is being made, so that a crash inside the model
-        // can be told from any other end of the app: see reportLastRun.
+        // On disk while these voices are reading, so that a crash inside the model
+        // can be told from a quiet end of the app: see reportLastRun. It used to
+        // be set and cleared around every sentence, which was two writes of the
+        // app's settings every few seconds for as long as reading went on; now it
+        // is set at the first sentence and cleared when reading stops.
         inFlight += 1
-        defaults.set(true, forKey: Self.busyKey)
+        if !marked {
+            marked = true
+            defaults.set(true, forKey: Self.busyKey)
+        }
         defer {
             inFlight -= 1
-            if inFlight == 0 { defaults.set(false, forKey: Self.busyKey) }
+            settle()
         }
         let result = try await manager.synthesizeDetailed(text: text, voice: voice)
         DebugSound.keep(result.samples, rate: result.sampleRate)
         return (result.samples, result.sampleRate)
+    }
+
+    private func settle() {
+        guard marked, inFlight == 0, !reading else { return }
+        marked = false
+        defaults.set(false, forKey: Self.busyKey)
     }
 
     private struct NotLoaded: LocalizedError {
@@ -199,23 +216,25 @@ final class KokoroVoices: ObservableObject {
     /// Leaves reading to the phone's voice for a while, after these let it down.
     func rest(_ seconds: TimeInterval, because reason: String) {
         restUntil = Date().addingTimeInterval(seconds)
-        note("Kokoro: \(reason); the phone's voice reads for the next \(Int(seconds / 60)) min")
+        note("Kokoro: \(reason); the phone's voice reads for the next "
+             + (seconds < 120 ? "\(Int(seconds)) s" : "\(Int(seconds / 60)) min"))
     }
 
-    /// Says so in Diagnostics when the app ended in the middle of a Kokoro sentence
-    /// the last time: the one sign a crash inside the model leaves behind.
+    /// Says so in Diagnostics when the app ended while these voices were reading the
+    /// last time: the one sign a crash inside the model leaves behind. Closing the
+    /// app from the app switcher in the middle of a reading leaves the same sign.
     func reportLastRun() {
         guard defaults.bool(forKey: Self.busyKey) else { return }
         defaults.set(false, forKey: Self.busyKey)
-        note("Kokoro: the app stopped in the middle of a sentence the last time it ran")
+        note("Kokoro: the app ended while a Kokoro voice was reading, the last time it ran")
     }
 
     /// A few words in [voice], so choosing is hearing. Nothing while the voices are
     /// still on their way.
-    func sample(_ voice: String) {
+    func sample(_ voice: String, text: String = "This is how I read a page.") {
         guard let manager, isUsable else { return }
         Task {
-            guard let wav = try? await manager.synthesize(text: "This is how I read a page.", voice: voice) else { return }
+            guard let wav = try? await manager.synthesize(text: text, voice: voice) else { return }
             let session = AVAudioSession.sharedInstance()
             try? session.setCategory(.playback, mode: .spokenAudio, options: [])
             try? session.setActive(true)

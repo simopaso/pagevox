@@ -15,72 +15,98 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section {
-                TextField(L("settings_home_url_hint"), text: Binding(
-                    get: { model.store.homeUrl }, set: { model.store.homeUrl = $0.trimmingCharacters(in: .whitespaces) }))
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-            } header: {
-                Text(L("settings_home_url"))
-            }
-
-            Section {
                 NavigationLink {
                     VoicePicker()
                 } label: {
-                    LabeledContent(L("settings_voice"), value: voiceName)
+                    LabeledContent { Text(voiceName) } label: { Label(L("settings_voice"), systemImage: "waveform") }
                 }
-                Toggle(isOn: Binding(get: { model.store.forceDarkWeb },
-                                     set: { model.store.forceDarkWeb = $0; model.applyPageSettings() })) {
-                    VStack(alignment: .leading) {
-                        Text(L("settings_dark_web"))
-                        Text(L("settings_dark_web_summary")).font(.caption).foregroundStyle(.secondary)
+                NavigationLink {
+                    PronunciationList()
+                } label: {
+                    LabeledContent {
+                        Text(model.store.pronunciations.isEmpty ? "" : "\(model.store.pronunciations.count)")
+                    } label: {
+                        Label(I("pronunciation_title"), systemImage: "character.bubble")
                     }
                 }
-            } footer: {
-                Text(L("settings_voice_summary"))
-            }
-
-            Section {
                 Toggle(isOn: Binding(get: { model.store.hideNowPlaying },
                                      set: { model.store.hideNowPlaying = $0; model.narrator.refreshNowPlaying() })) {
-                    Text(I("settings_hide_now_playing"))
+                    Label(I("settings_hide_now_playing"), systemImage: "lock")
                 }
+            } header: {
+                Text(I("settings_reading"))
             } footer: {
                 Text(I("settings_hide_now_playing_summary"))
             }
 
             Section {
-                Button { exporting = true } label: {
-                    VStack(alignment: .leading) {
-                        Text(L("settings_export"))
-                        Text(L("settings_export_summary")).font(.caption).foregroundStyle(.secondary)
+                Label {
+                    HStack(spacing: 12) {
+                        Text(L("menu_home"))
+                        // Empty is the built-in manual, which the field says
+                        // itself where an address would be.
+                        TextField(L("menu_user_manual"), text: Binding(
+                            get: { model.store.homeUrl },
+                            set: { model.store.homeUrl = $0.trimmingCharacters(in: .whitespaces) }))
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .multilineTextAlignment(.trailing)
+                            .foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: "house")
+                }
+                Toggle(isOn: Binding(get: { model.store.forceDarkWeb },
+                                     set: { model.store.forceDarkWeb = $0; model.applyPageSettings() })) {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L("settings_dark_web"))
+                            Text(L("settings_dark_web_summary")).font(.caption).foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "moon")
                     }
                 }
-                Button { importing = true } label: {
-                    VStack(alignment: .leading) {
-                        Text(L("settings_import"))
-                        Text(L("settings_import_summary")).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Button(role: .destructive) { confirmClear = true } label: {
-                    VStack(alignment: .leading) {
-                        Text(L("settings_clear_site_data"))
-                        Text(L("settings_clear_site_data_summary")).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
+            } header: {
+                Text(I("settings_pages"))
             }
 
             Section {
-                NavigationLink(L("settings_licenses")) { LicensesView() }
-                Link(L("settings_privacy"), destination: URL(string: "https://paso.fi/pagevox-privacy.html")!)
-                Link(L("menu_support_development"), destination: URL(string: "https://paypal.me/SimoPaso")!)
-                Button(I("diagnostics")) {
+                Button { exporting = true } label: {
+                    SettingsAction(title: L("settings_export"), detail: L("settings_export_summary"),
+                                   symbol: "square.and.arrow.up")
+                }
+                Button { importing = true } label: {
+                    SettingsAction(title: L("settings_import"), detail: L("settings_import_summary"),
+                                   symbol: "square.and.arrow.down")
+                }
+                Button { confirmClear = true } label: {
+                    SettingsAction(title: L("settings_clear_site_data"), detail: L("settings_clear_site_data_summary"),
+                                   symbol: "trash", destructive: true)
+                }
+            } header: {
+                Text(I("settings_data"))
+            }
+
+            Section {
+                NavigationLink { LicensesView() } label: { Label(L("settings_licenses"), systemImage: "doc.text") }
+                Link(destination: URL(string: "https://paso.fi/pagevox-privacy.html")!) {
+                    SettingsLink(title: L("settings_privacy"), symbol: "hand.raised")
+                }
+                Link(destination: URL(string: "https://paypal.me/SimoPaso")!) {
+                    SettingsLink(title: L("menu_support_development"), symbol: "heart")
+                }
+                Button {
                     model.showSettings = false
                     model.showLog = true
+                } label: {
+                    SettingsLink(title: I("diagnostics"), symbol: "stethoscope")
                 }
+            } header: {
+                Text(I("settings_about"))
             } footer: {
-                Text("PageVox " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""))
+                Text("PageVox " + appVersion)
             }
         }
         .navigationTitle(L("settings_title"))
@@ -140,10 +166,127 @@ struct SettingsView: View {
         return v.name
     }
 
+    /// "1.7 (11)": the build number tells two builds of one version apart.
+    private var appVersion: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? ""
+        let build = info?["CFBundleVersion"] as? String ?? ""
+        return build.isEmpty ? version : "\(version) (\(build))"
+    }
+
     private var backupName: String {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
         return "pagevox-backup-\(f.string(from: Date())).json"
+    }
+}
+
+/// A row of Settings that does something: what it does, and a line about it, in
+/// the text's own colours. The system's blue for a whole two-line row read as a
+/// wall of links.
+private struct SettingsAction: View {
+    let title: String
+    let detail: String
+    let symbol: String
+    var destructive = false
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).foregroundStyle(destructive ? Color.red : Color.primary)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+        } icon: {
+            Image(systemName: symbol).foregroundStyle(destructive ? Color.red : Color.accentColor)
+        }
+    }
+}
+
+/// A one-line row that leads somewhere: the words in the text's colour, the symbol
+/// in the app's.
+private struct SettingsLink: View {
+    let title: String
+    let symbol: String
+
+    var body: some View {
+        Label {
+            Text(title).foregroundStyle(Color.primary)
+        } icon: {
+            Image(systemName: symbol).foregroundStyle(Color.accentColor)
+        }
+    }
+}
+
+/// The pronunciation list: words and names the voice gets wrong, and what to say
+/// in their place. The rules of matching are Pronunciation.kt's.
+struct PronunciationList: View {
+    @EnvironmentObject private var model: AppModel
+    @FocusState private var focused: UUID?
+
+    var body: some View {
+        // By hand: the store is a constant of the model, which "$model.store" can't
+        // reach through.
+        let entries = Binding(get: { model.store.pronunciations }, set: { model.store.pronunciations = $0 })
+        List {
+            Section {
+                ForEach(entries) { $entry in
+                    HStack(spacing: 10) {
+                        VStack(spacing: 6) {
+                            TextField(I("pronunciation_word"), text: $entry.word)
+                                .font(.body.weight(.medium))
+                                .focused($focused, equals: entry.id)
+                            TextField(I("pronunciation_say_as"), text: $entry.sayAs)
+                                .foregroundStyle(.secondary)
+                        }
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        Button { hear(entry) } label: {
+                            Image(systemName: "speaker.wave.2")
+                                .frame(width: 36, height: 36)
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(entry.sayAs.trimmingCharacters(in: .whitespaces).isEmpty || model.narrator.isPlaying)
+                        .accessibilityLabel(I("pronunciation_hear"))
+                    }
+                }
+                .onDelete { offsets in
+                    // Out of the field first: a row deleted from under the cursor
+                    // has been a crash in SwiftUI before.
+                    focused = nil
+                    model.store.pronunciations.remove(atOffsets: offsets)
+                }
+                Button {
+                    let entry = Pronunciation(word: "", sayAs: "")
+                    model.store.pronunciations.append(entry)
+                    focused = entry.id
+                } label: {
+                    Label(I("pronunciation_add"), systemImage: "plus")
+                }
+            } footer: {
+                Text(I("pronunciation_about"))
+            }
+        }
+        .navigationTitle(I("pronunciation_title"))
+        .navigationBarTitleDisplayMode(.inline)
+        .onDisappear {
+            // Rows that were added and left empty go; then the page being read
+            // takes the list into use.
+            model.store.pronunciations.removeAll { $0.word.trimmingCharacters(in: .whitespaces).isEmpty }
+            model.narrator.pronunciationsChanged()
+        }
+    }
+
+    /// The replacement in the reading voice, so it can be tuned by ear.
+    private func hear(_ entry: Pronunciation) {
+        let selected = model.store.selectedVoice
+        if let name = KokoroVoices.name(of: selected), KokoroVoices.shared.isUsable {
+            KokoroVoices.shared.sample(name, text: entry.sayAs)
+        } else {
+            let system = KokoroVoices.name(of: selected) == nil ? selected : ""
+            let voice = Voices.forPage(language: model.narrator.language, selected: system)
+            VoicePicker.Preview.say(voice, text: entry.sayAs)
+        }
     }
 }
 
@@ -272,10 +415,10 @@ struct VoicePicker: View {
     @MainActor
     enum Preview {
         static let synthesizer = AVSpeechSynthesizer()
-        static func say(_ voice: AVSpeechSynthesisVoice) {
+        static func say(_ voice: AVSpeechSynthesisVoice?, text: String = "PageVox") {
             synthesizer.stopSpeaking(at: .immediate)
-            let u = AVSpeechUtterance(string: "PageVox")
-            u.voice = voice
+            let u = AVSpeechUtterance(string: text)
+            if let voice { u.voice = voice }
             synthesizer.speak(u)
         }
     }

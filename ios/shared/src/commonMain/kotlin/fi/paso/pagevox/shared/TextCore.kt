@@ -49,6 +49,22 @@ object TextCore {
     fun rewind(index: Int, breakMs: Long, sectionStarts: List<Int>): Int =
         rewindAfterBreak(index, breakMs, sectionStarts)
 
+    /** [texts] as the voice should say them, with the user's pronunciation list
+     *  ([words] and what to say for each, at the same indices) applied. */
+    fun pronounce(texts: List<String>, words: List<String>, sayAs: List<String>): List<String> {
+        val pronouncer = Pronouncer(words, sayAs)
+        return if (pronouncer.isEmpty) texts else texts.map(pronouncer::apply)
+    }
+
+    /** The series among a library's addresses; see Series.kt. */
+    fun series(urls: List<String>): List<SeriesGroup> = groupSeries(urls)
+
+    /** Where one address sits in a series, or null. */
+    fun seriesPlace(url: String): SeriesPlace? = seriesPlaceOf(url)
+
+    /** A name for a series from its parts' page titles. */
+    fun seriesTitle(titles: List<String>): String = seriesTitleOf(titles)
+
     // The page scripts, from PageScriptSources.kt.
 
     /** Returns JSON {lang, texts, tags, image, next} as a string. */

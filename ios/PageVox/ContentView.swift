@@ -72,7 +72,11 @@ struct ContentView: View {
                 #if DEBUG
                 // "-show voices", for the pictures: the voice list is a page inside
                 // Settings that nothing can open from outside.
-                if UserDefaults.standard.string(forKey: "show") == "voices" { VoicePicker() } else { SettingsView() }
+                switch UserDefaults.standard.string(forKey: "show") {
+                case "voices": VoicePicker()
+                case "pronunciation": PronunciationList()
+                default: SettingsView()
+                }
                 #else
                 SettingsView()
                 #endif
@@ -85,7 +89,7 @@ struct ContentView: View {
         // The clock and the buttons lie on the page's colour, so they follow the
         // page: dark on a white page even when the phone is in dark mode.
         .preferredColorScheme(model.page.chromeScheme)
-        .onChange(of: phase) { _, p in model.sceneActive(p == .active) }
+        .onChange(of: phase) { _, p in model.sceneChanged(p) }
     }
 
     /// The library and contents are sheets on a narrow screen and tabs of the second
@@ -101,6 +105,20 @@ struct ContentView: View {
             AddressBar()
             ZStack(alignment: .top) {
                 PageView(controller: model.page)
+                if let problem = model.page.loadError {
+                    // Over the page, in the page's colour: what went wrong and
+                    // the way to ask again.
+                    ContentUnavailableView {
+                        Label(I("load_failed"), systemImage: "wifi.exclamationmark")
+                    } description: {
+                        Text(problem)
+                    } actions: {
+                        Button(I("try_again")) { model.page.retry() }
+                            .buttonStyle(.borderedProminent)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(model.page.pageColor)
+                }
                 if model.page.isLoading {
                     ProgressView(value: model.page.progress)
                         .progressViewStyle(.linear)
@@ -263,6 +281,9 @@ private struct MoreMenu: View {
                 .pickerStyle(.palette)
             }
             Section {
+                SleepMenu(model: model)
+            }
+            Section {
                 Button { model.page.load(manualUrl()) } label: { Label(L("menu_user_manual"), systemImage: "book") }
                 Button { model.showSettings = true } label: { Label(L("menu_settings"), systemImage: "gearshape") }
                 // A donation link that opens outside the app and unlocks nothing.
@@ -273,5 +294,43 @@ private struct MoreMenu: View {
         } label: {
             Label(L("more_options"), systemImage: "line.3.horizontal")
         }
+    }
+}
+
+/// The sleep timer's choices, as a menu inside the menu. Its own line says what is
+/// set, so a glance at the menu is enough.
+private struct SleepMenu: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        let narrator = model.narrator
+        Menu {
+            Picker(I("sleep_timer"), selection: Binding(get: { narrator.sleep }, set: { narrator.setSleep($0) })) {
+                ForEach(SleepChoice.choices, id: \.self) { choice in
+                    Text(sleepChoiceName(choice)).tag(choice)
+                }
+            }
+        } label: {
+            Label(sleepStatus(narrator) ?? I("sleep_timer"),
+                  systemImage: narrator.sleep == .off ? "moon.zzz" : "moon.zzz.fill")
+        }
+    }
+}
+
+func sleepChoiceName(_ choice: SleepChoice) -> String {
+    switch choice {
+    case .off: return I("sleep_off")
+    case .minutes(let minutes): return String(format: I("sleep_minutes"), minutes)
+    case .endOfPage: return I("sleep_end_of_page")
+    }
+}
+
+/// "Sleep timer: 23 min left", or nil when none is set.
+@MainActor
+func sleepStatus(_ narrator: Narrator) -> String? {
+    switch narrator.sleep {
+    case .off: return nil
+    case .minutes: return String(format: I("sleep_active_minutes"), narrator.sleepMinutesLeft ?? 0)
+    case .endOfPage: return I("sleep_active_page")
     }
 }

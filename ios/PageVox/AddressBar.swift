@@ -12,7 +12,7 @@ struct AddressBar: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                AddressField(text: $text, editing: $editing) { submitted in
+                AddressField(text: $text, editing: $editing, full: fullAddress) { submitted in
                     model.open(submitted)
                 }
                 .frame(height: 40)
@@ -44,8 +44,19 @@ struct AddressBar: View {
         .onChange(of: editing) { _, now in if !now { text = shownAddress } }
     }
 
-    /// The bundled manual's real address is an app path: show its name instead.
+    /// What the bar says while it isn't being typed in: the site, as Safari's
+    /// does. A whole address is mostly "https://" and a path nobody reads, cut off
+    /// at the bar's end; it is there the moment the bar is tapped.
     private var shownAddress: String {
+        let url = model.page.url
+        if isManualUrl(url) { return L("menu_user_manual") }
+        let site = siteName(url)
+        return site.isEmpty ? url : site
+    }
+
+    /// What a tap on the bar puts in it, selected, to copy or type over. The
+    /// bundled manual's real address is an app path: its name instead.
+    private var fullAddress: String {
         isManualUrl(model.page.url) ? L("menu_user_manual") : model.page.url
     }
 
@@ -90,6 +101,8 @@ struct AddressBar: View {
 private struct AddressField: UIViewRepresentable {
     @Binding var text: String
     @Binding var editing: Bool
+    /// The whole address, shown for editing in place of the site's name.
+    let full: String
     let onSubmit: (String) -> Void
 
     func makeUIView(context: Context) -> UITextField {
@@ -107,10 +120,13 @@ private struct AddressField: UIViewRepresentable {
         field.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .editingChanged)
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.textAlignment = .center
         return field
     }
 
     func updateUIView(_ field: UITextField, context: Context) {
+        // The coordinator reads [full] when the field is tapped: keep it current.
+        context.coordinator.parent = self
         if field.text != text { field.text = text }
     }
 
@@ -123,12 +139,18 @@ private struct AddressField: UIViewRepresentable {
         @objc func changed(_ field: UITextField) { parent.text = field.text ?? "" }
 
         func textFieldDidBeginEditing(_ field: UITextField) {
+            field.textAlignment = .natural
+            field.text = parent.full
+            parent.text = parent.full
             parent.editing = true
             // After the tap has placed the caret, or it would undo the selection.
             DispatchQueue.main.async { field.selectAll(nil) }
         }
 
-        func textFieldDidEndEditing(_ field: UITextField) { parent.editing = false }
+        func textFieldDidEndEditing(_ field: UITextField) {
+            field.textAlignment = .center
+            parent.editing = false
+        }
 
         func textFieldShouldReturn(_ field: UITextField) -> Bool {
             let typed = field.text ?? ""

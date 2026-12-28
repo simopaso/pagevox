@@ -30,6 +30,11 @@ final class PageController: NSObject, ObservableObject {
     @Published private(set) var chromeScheme: ColorScheme?
     /// The phone's own setting, for the sheets and for the page itself.
     @Published private(set) var systemScheme: ColorScheme?
+    /// Why the page that was asked for didn't open, until another one is asked
+    /// for. WebKit shows nothing by itself for a page that fails before it
+    /// starts (no network, no such site): the old page just stays, or a blank one.
+    @Published private(set) var loadError: String?
+    private var failedUrl: String?
 
     /// The page under the finger, from the tapped character on.
     var onTapText: ((String) -> Void)?
@@ -116,6 +121,11 @@ final class PageController: NSObject, ObservableObject {
         } else {
             webView.load(URLRequest(url: u))
         }
+    }
+
+    /// Asks again for the page that didn't open.
+    func retry() {
+        if let failedUrl { load(failedUrl) } else { webView.reload() }
     }
 
     func goBack() { webView.goBack() }
@@ -306,10 +316,12 @@ extension PageController: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         navigationPending = true
+        if loadError != nil { loadError = nil }
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         navigationPending = false
+        if loadError != nil { loadError = nil }
         inverted = false
         updateColors()
         onCommit?(webView.url?.absoluteString ?? "")
@@ -329,7 +341,14 @@ extension PageController: WKNavigationDelegate {
                  withError error: Error) {
         navigationPending = false
         let e = error as NSError
-        if e.code != NSURLErrorCancelled { onLog?("Load failed: \(e.localizedDescription)") }
+        // Not a page we stopped ourselves, nor a link handed on as a download
+        // (WebKit's own error 102, "frame load interrupted"), nor a sound or
+        // video file that WebKit goes on to play itself (204).
+        guard e.code != NSURLErrorCancelled,
+              !(e.domain == "WebKitErrorDomain" && (e.code == 102 || e.code == 204)) else { return }
+        onLog?("Load failed: \(e.localizedDescription)")
+        failedUrl = (e.userInfo[NSURLErrorFailingURLStringErrorKey] as? String).flatMap { isWebUrl($0) ? $0 : nil }
+        loadError = e.localizedDescription
     }
 
     /// The page's renderer died (memory, a crash). It must not take the app and
