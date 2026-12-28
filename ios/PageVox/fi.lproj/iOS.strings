@@ -30,3 +30,5 @@
 "kokoro_downloaded" = "Ladattu, %d Mt.";
 "kokoro_failed" = "Käyttöönotto ei onnistunut: %@";
 "kokoro_delete" = "Poista ladatut äänet";
+"settings_hide_now_playing" = "Piilota sivu lukitusnäytöltä";
+"settings_hide_now_playing_summary" = "Lukitusnäytössä, Ohjauskeskuksessa, auton näytössä ja kellossa näkyy vain nimi PageVox: ei sivun otsikkoa, sivustoa eikä kuvaa.";

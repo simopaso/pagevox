@@ -30,3 +30,5 @@
 "kokoro_downloaded" = "Downloaded, %d MB.";
 "kokoro_failed" = "Could not be set up: %@";
 "kokoro_delete" = "Delete the downloaded voices";
+"settings_hide_now_playing" = "Hide the page on the lock screen";
+"settings_hide_now_playing_summary" = "The lock screen, Control Center, a car's display and a watch show only the name PageVox: not the page's title, its site or its picture.";

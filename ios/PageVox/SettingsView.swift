@@ -42,6 +42,15 @@ struct SettingsView: View {
             }
 
             Section {
+                Toggle(isOn: Binding(get: { model.store.hideNowPlaying },
+                                     set: { model.store.hideNowPlaying = $0; model.narrator.refreshNowPlaying() })) {
+                    Text(I("settings_hide_now_playing"))
+                }
+            } footer: {
+                Text(I("settings_hide_now_playing_summary"))
+            }
+
+            Section {
                 Button { exporting = true } label: {
                     VStack(alignment: .leading) {
                         Text(L("settings_export"))

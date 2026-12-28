@@ -30,3 +30,5 @@
 "kokoro_downloaded" = "Téléchargé, %d Mo.";
 "kokoro_failed" = "Configuration impossible : %@";
 "kokoro_delete" = "Supprimer les voix téléchargées";
+"settings_hide_now_playing" = "Masquer la page sur l’écran verrouillé";
+"settings_hide_now_playing_summary" = "L’écran verrouillé, le centre de contrôle, l’écran de la voiture et la montre n’affichent que le nom PageVox : ni le titre de la page, ni son site, ni son image.";

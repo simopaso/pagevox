@@ -39,6 +39,9 @@ final class Narrator: ObservableObject {
     private var observers: [NSObjectProtocol] = []
 
     private let store: Store
+    #if DEBUG
+    private var lastShown = ""
+    #endif
     private let speech = SpeechPlayer()
     private let chapters = ChapterLoader()
 
@@ -435,6 +438,9 @@ final class Narrator: ObservableObject {
         seek(to: durationsMs.count - 1)
     }
 
+    /// After a setting that changes what the system's player shows.
+    func refreshNowPlaying() { updateNowPlaying() }
+
     private func updateNowPlaying() {
         let center = MPNowPlayingInfoCenter.default()
         guard hasPage, let url = pageUrl else {
@@ -444,20 +450,42 @@ final class Narrator: ObservableObject {
         let site = URL(string: url)?.host.map { String($0.trimmingPrefix("www.")) } ?? ""
         let elapsed = durationsMs.prefix(index).reduce(0, +)
         let total = durationsMs.reduce(0, +)
+        // The system shows this on the lock screen, and there anyone who picks
+        // the phone up can read it. With the setting on, nothing about the page
+        // leaves the app: no title, no section, no site and no picture, only the
+        // app's name and how far the reading is. iOS has one description of what
+        // is playing for the lock screen, Control Center, a car and a watch
+        // alike, and no dependable moment at which the phone is known to be
+        // locked (the notice about protected data can come seconds late, with
+        // the title already on the screen), so it is hidden everywhere.
+        let hidden = store.hideNowPlaying
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: title,
-            // The section being read where the page has them, as the Android
-            // notification's subtitle.
-            MPMediaItemPropertyArtist: sectionTitle(at: index) ?? site,
-            MPMediaItemPropertyAlbumTitle: site,
+            MPMediaItemPropertyTitle: hidden ? "PageVox" : title,
             MPMediaItemPropertyPlaybackDuration: Double(total) / 1000,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: Double(elapsed) / 1000,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? store.speechRate : 0.0,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
         ]
-        info[MPMediaItemPropertyArtwork] = artwork ?? Narrator.appArtwork
+        if !hidden {
+            // The section being read where the page has them, as the Android
+            // notification's subtitle.
+            info[MPMediaItemPropertyArtist] = sectionTitle(at: index) ?? site
+            info[MPMediaItemPropertyAlbumTitle] = site
+        }
+        info[MPMediaItemPropertyArtwork] = hidden ? Narrator.appArtwork : (artwork ?? Narrator.appArtwork)
         center.nowPlayingInfo = info
+        #if DEBUG
+        // For the reading tests (ios/tools/pictures.sh): what the lock screen was
+        // given, once per change, since nothing can take its picture there.
+        let shown = "\(info[MPMediaItemPropertyTitle] ?? "-") | \(info[MPMediaItemPropertyArtist] ?? "-")"
+            + " | \(info[MPMediaItemPropertyAlbumTitle] ?? "-")"
+            + " | picture \(hidden || artwork == nil ? "app" : "page")"
+        if shown != lastShown {
+            lastShown = shown
+            note("Lock screen: " + shown)
+        }
+        #endif
     }
 
     private static let appArtwork: MPMediaItemArtwork? = {

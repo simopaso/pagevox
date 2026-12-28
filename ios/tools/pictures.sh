@@ -145,16 +145,19 @@ fi
 # The same with a Kokoro voice chosen, on a long page. The phone's voice reads while
 # the models download (about 150 MB) and load; then the log has "Kokoro: ready" and
 # a line per sentence with how long it took to make. Its first sentences are kept
-# as sound files, since nobody is here to hear the simulator.
+# as sound files, since nobody is here to hear the simulator. This run also hides
+# the page from the lock screen: its "Lock screen:" lines must say PageVox and
+# nothing else, where the run above them names the page.
 if [ "$WAY" = Closed ]; then
   xcrun simctl launch --terminate-running-process "$DUO" $APP -lastUrl "$WIKI" \
-    -selectedVoice "kokoro:am_puck" -play YES > /dev/null
+    -selectedVoice "kokoro:am_puck" -hideNowPlaying YES -play YES > /dev/null
   sleep 200
   echo "--- Kokoro"; applog 150 | grep -v colors
   cp "$(xcrun simctl get_app_container "$DUO" $APP data)"/Documents/kokoro-*.wav "$OUT/" 2>&1 | tail -1
   du -sh "$(xcrun simctl get_app_container "$DUO" $APP data)/Library/Application Support/Kokoro" 2>&1 | tail -1
   # The voice list, with the Kokoro voices downloaded and one of them chosen.
   shot "$WAY-light-voices" -lastUrl "" -selectedVoice "kokoro:am_puck" -show voices
+  shot "$WAY-light-settings" -lastUrl "" -hideNowPlaying YES -show settings
 fi
 # Opening the phone with the app running: the layout changes from one side to two
 # under a page that is already loaded, and the page has to come along.

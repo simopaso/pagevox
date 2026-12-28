@@ -43,6 +43,9 @@ final class Store: ObservableObject {
     @Published var continueToNextFile: Bool {
         didSet { defaults.set(continueToNextFile, forKey: "continueToNextFile") }
     }
+    /// Show only the app's name where the system shows what is playing: the lock
+    /// screen, Control Center, a car's display, a watch.
+    @Published var hideNowPlaying: Bool { didSet { defaults.set(hideNowPlaying, forKey: "hideNowPlaying") } }
 
     @Published private(set) var history: [WebPage] { didSet { save(history, as: "history") } }
     @Published private(set) var bookmarks: [WebPage] { didSet { save(bookmarks, as: "bookmarks") } }
@@ -69,6 +72,7 @@ final class Store: ObservableObject {
         selectedVoice = d.string(forKey: "selectedVoice") ?? ""
         // On by default, as on Android: a folder of chapter files is what it's for.
         continueToNextFile = (d.object(forKey: "continueToNextFile") as? Bool) ?? true
+        hideNowPlaying = d.bool(forKey: "hideNowPlaying")
         history = Store.load("history")
         bookmarks = Store.load("bookmarks")
     }
@@ -151,6 +155,8 @@ final class Store: ObservableObject {
             "forceDarkWeb": forceDarkWeb, "textZoom": textZoom, "speechRate": speechRate,
             "readerMode": readerMode, "followAlong": followAlong,
             "continueToNextFile": continueToNextFile,
+            // The Android app has no such setting and skips a key it doesn't know.
+            "hideNowPlaying": hideNowPlaying,
         ]
         if !homeUrl.isEmpty { settings["homeUrl"] = homeUrl }
         if !lastUrl.isEmpty { settings["lastUrl"] = lastUrl }
@@ -198,6 +204,7 @@ final class Store: ObservableObject {
         if let v = s["readerMode"] as? Bool { readerMode = v }
         if let v = s["followAlong"] as? Bool { followAlong = v }
         if let v = s["continueToNextFile"] as? Bool { continueToNextFile = v }
+        if let v = s["hideNowPlaying"] as? Bool { hideNowPlaying = v }
         if let v = s["selectedVoice"] as? String { selectedVoice = Voices.isKnown(v) ? v : "" }
         history = Array(backup.history.prefix(historyLimit))
         bookmarks = backup.bookmarks

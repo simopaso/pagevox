@@ -36,6 +36,9 @@ there is no App Store release, and it is installed with a free Apple ID.
   only, and run on the CPU: from iOS 27 the Neural Engine is closed to an app in
   the background without an entitlement that a free Apple ID can't sign for. The
   phone's voice reads other languages, and any sentence Kokoro fails at.
+- **A private lock screen.** Settings can hide what is being read from the
+  system's player: the lock screen, Control Center, a car and a watch then get
+  the app's name and the progress, and no title, section, site or picture.
 - **The browser**: WKWebView, with sign-in popups opened in the same view,
   HTTP sign-in prompts, other apps' links handed to the system, downloads
   handed to Safari, text size, find in page, and dark pages by inversion (WebKit

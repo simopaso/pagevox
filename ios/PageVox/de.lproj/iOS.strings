@@ -30,3 +30,5 @@
 "kokoro_downloaded" = "Geladen, %d MB.";
 "kokoro_failed" = "Einrichtung fehlgeschlagen: %@";
 "kokoro_delete" = "Geladene Stimmen löschen";
+"settings_hide_now_playing" = "Seite auf dem Sperrbildschirm verbergen";
+"settings_hide_now_playing_summary" = "Sperrbildschirm, Kontrollzentrum, Autodisplay und Uhr zeigen nur den Namen PageVox: weder Titel noch Website noch Bild der Seite.";
