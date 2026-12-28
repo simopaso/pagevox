@@ -78,7 +78,8 @@ jobs:
   app:
     needs: shared
     runs-on: xcode-27
-    timeout-minutes: 20
+    # The Kokoro voices' library (FluidAudio) is a large package to compile.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Select the newest Xcode
@@ -124,7 +125,7 @@ jobs:
     # when the pictures took it, the app waited another half hour.
     needs: [shared, app]
     runs-on: xcode-27
-    timeout-minutes: 20
+    timeout-minutes: 45
     continue-on-error: true
     strategy:
       fail-fast: false

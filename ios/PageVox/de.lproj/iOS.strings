@@ -22,3 +22,11 @@
 "intent_read_page_about" = "Öffnet eine Webseite in PageVox und liest sie vor.";
 "intent_page" = "Seite";
 "intent_nothing" = "Auf der in PageVox geöffneten Seite gibt es nichts zu lesen.";
+"kokoro_title" = "Kokoro (Englisch)";
+"kokoro_about" = "Natürlich klingende Stimmen, die auf dem Telefon selbst erzeugt werden. Sie lesen englische Seiten; andere Sprachen liest die beste installierte Stimme. Bis sie bereit sind, liest die Stimme des Telefons.";
+"kokoro_not_downloaded" = "Bei der Auswahl werden etwa 150 MB geladen.";
+"kokoro_downloading" = "Wird geladen: %d %%";
+"kokoro_preparing" = "Wird vorbereitet…";
+"kokoro_downloaded" = "Geladen, %d MB.";
+"kokoro_failed" = "Einrichtung fehlgeschlagen: %@";
+"kokoro_delete" = "Geladene Stimmen löschen";

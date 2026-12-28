@@ -125,6 +125,7 @@ struct SettingsView: View {
     }
 
     private var voiceName: String {
+        if let label = KokoroVoices.label(of: model.store.selectedVoice) { return "Kokoro " + label }
         guard let v = Voices.voice(id: model.store.selectedVoice) else { return L("settings_voice_system_default") }
         return v.name
     }
@@ -153,8 +154,12 @@ struct BackupDocument: FileDocument {
 /// language the best first: the small ones that come with the phone are poor, and
 /// the good ones have to be downloaded in the iPhone's Settings, which the footer
 /// says. An app can't open that page or download a voice itself.
+///
+/// The Kokoro voices come first after Automatic: they are the app's own, far better
+/// than what the phone has, and the one thing here that the app does download.
 private struct VoicePicker: View {
     @EnvironmentObject private var model: AppModel
+    @ObservedObject private var kokoro = KokoroVoices.shared
 
     var body: some View {
         let groups = Dictionary(grouping: Voices.all, by: \.language)
@@ -169,6 +174,26 @@ private struct VoicePicker: View {
                 row(id: "", name: L("settings_voice_system_default"), detail: I("voice_automatic_detail"))
             } footer: {
                 Text(I("voices_hint"))
+            }
+            Section {
+                ForEach(KokoroVoices.all) { v in
+                    row(id: v.id, name: v.label, detail: nil)
+                }
+                if kokoro.state != .notDownloaded {
+                    Button(I("kokoro_delete"), role: .destructive) {
+                        // Before the files go: a chosen Kokoro voice would
+                        // download them again at the next play.
+                        if KokoroVoices.name(of: model.store.selectedVoice) != nil {
+                            model.store.selectedVoice = ""
+                            model.narrator.voiceChanged()
+                        }
+                        kokoro.delete()
+                    }
+                }
+            } header: {
+                Text(I("kokoro_title"))
+            } footer: {
+                Text(I("kokoro_about") + " " + kokoroStatus)
             }
             ForEach(languages, id: \.self) { lang in
                 Section(displayName(lang)) {
@@ -185,6 +210,12 @@ private struct VoicePicker: View {
     private func row(id: String, name: String, detail: String?) -> some View {
         Button {
             model.store.selectedVoice = id
+            if let name = KokoroVoices.name(of: id) {
+                // The download starts here, where the footer says what it costs.
+                kokoro.prepare(now: true)
+                // While a page is being read, the page is the sample.
+                if !model.narrator.isPlaying { kokoro.sample(name) }
+            }
             model.narrator.voiceChanged()
             if let v = Voices.voice(id: id) { Preview.say(v) }
         } label: {
@@ -202,6 +233,17 @@ private struct VoicePicker: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+    }
+
+    private var kokoroStatus: String {
+        switch kokoro.state {
+        case .notDownloaded: return I("kokoro_not_downloaded")
+        case .downloading(let fraction): return String(format: I("kokoro_downloading"), Int(fraction * 100))
+        case .preparing: return I("kokoro_preparing")
+        case .downloaded, .ready:
+            return kokoro.megabytes > 0 ? String(format: I("kokoro_downloaded"), kokoro.megabytes) : ""
+        case .failed(let why): return String(format: I("kokoro_failed"), why)
+        }
     }
 
     private func displayName(_ code: String) -> String {
@@ -234,7 +276,8 @@ private struct LicensesView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text(L("licenses_intro"))
-                Text("PageVox — Apache License 2.0\nKotlin Standard Library — Apache License 2.0")
+                Text("PageVox — Apache License 2.0\nKotlin Standard Library — Apache License 2.0\n"
+                     + "FluidAudio — Apache License 2.0\nKokoro-82M voice model (hexgrad) — Apache License 2.0")
                     .font(.callout)
                 Text(L("licenses_apache_heading")).font(.headline)
                 Text(apacheText).font(.caption.monospaced())

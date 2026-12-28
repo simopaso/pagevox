@@ -29,6 +29,13 @@ there is no App Store release, and it is installed with a free Apple ID.
   a couple of sentences ahead, so there are no gaps and iOS treats the app as an
   ordinary audio player: that is what keeps reading going with the screen
   locked. Speed is a time stretch on the engine, applied mid-sentence.
+- **The Kokoro voices.** The iPhone's own voices are well behind Android's, so
+  three voices of the open Kokoro-82M model can be chosen in Settings
+  (`KokoroVoices.swift`, run by [FluidAudio](https://github.com/FluidInference/FluidAudio),
+  Apache-2.0). They are downloaded on first use (about 150 MB), speak English
+  only, and run on the CPU: from iOS 27 the Neural Engine is closed to an app in
+  the background without an entitlement that a free Apple ID can't sign for. The
+  phone's voice reads other languages, and any sentence Kokoro fails at.
 - **The browser**: WKWebView, with sign-in popups opened in the same view,
   HTTP sign-in prompts, other apps' links handed to the system, downloads
   handed to Safari, text size, find in page, and dark pages by inversion (WebKit

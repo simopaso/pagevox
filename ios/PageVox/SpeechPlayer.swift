@@ -7,11 +7,29 @@ struct SpeechItem {
     let pauseBefore: Bool
 }
 
+/// Who reads a queue: one of the phone's voices, or a Kokoro voice with the phone's
+/// voice behind it for whatever Kokoro can't read (see KokoroVoices).
+enum ReadingVoice {
+    case system(AVSpeechSynthesisVoice?)
+    case kokoro(name: String, fallback: AVSpeechSynthesisVoice?)
+
+    /// The phone's voice in this: the reader itself, or Kokoro's stand-in.
+    var system: AVSpeechSynthesisVoice? {
+        switch self {
+        case .system(let voice): return voice
+        case .kokoro(_, let fallback): return fallback
+        }
+    }
+}
+
 /// One sentence being rendered by the voice. Used on the main actor only.
 private final class RenderJob {
     let index: Int
     let token: Int
-    let utterance: AVSpeechUtterance
+    /// Nil when Kokoro is rendering it: there is one result then, not a stream.
+    let utterance: AVSpeechUtterance?
+    /// How long Kokoro may take over it before the phone's voice reads it.
+    let limit: TimeInterval
     let attempt: Int
     let started = Date()
     var buffers = 0
@@ -21,11 +39,12 @@ private final class RenderJob {
     /// When the synthesizer's delegate said the utterance was finished.
     var finishedAt: Date?
 
-    init(index: Int, token: Int, utterance: AVSpeechUtterance, attempt: Int) {
+    init(index: Int, token: Int, utterance: AVSpeechUtterance?, attempt: Int, limit: TimeInterval = 0) {
         self.index = index
         self.token = token
         self.utterance = utterance
         self.attempt = attempt
+        self.limit = limit
     }
 }
 
@@ -70,6 +89,12 @@ private final class SynthEvents: NSObject, AVSpeechSynthesizerDelegate {
 /// voice that produces nothing at all (it is replaced by a fresh synthesizer, and
 /// by the default voice on the last try). [check] runs on every such event and on a
 /// timer, so a missing callback costs a fraction of a second, not the reading.
+///
+/// A Kokoro voice renders a sentence in one piece (KokoroVoices.synthesize) and is
+/// held to the same rule: an error, no result within the sentence's time limit, or
+/// three sentences in a row that took longer to make than to say, and the phone's
+/// voice reads instead. Sentences are also read by the phone's voice while Kokoro
+/// is still loading, so pressing play never waits for it.
 @MainActor
 final class SpeechPlayer {
     /// The sentence at this index has started playing.
@@ -88,7 +113,7 @@ final class SpeechPlayer {
     private let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
 
     private var items: [SpeechItem] = []
-    private var voice: AVSpeechSynthesisVoice?
+    private var voice = ReadingVoice.system(nil)
     // Bumped by every stop: callbacks still on their way from a stopped queue
     // (several per sentence) then do nothing.
     private var generation = 0
@@ -104,8 +129,17 @@ final class SpeechPlayer {
     private(set) var isPrimed = false
     private var timer: Task<Void, Never>?
     private var oddities = 0
+    /// The sentence whose heading pause is queued, so a second try doesn't add one.
+    private var pausedFor = -1
+    private var neuralTask: Task<Void, Never>?
+    private var neuralCount = 0
+    private var neuralFailures = 0
+    private var neuralSlow = 0
     private let lookahead = 2
     private let headingPause = 0.4
+    /// Kokoro's sentences end where the last sound does; the phone's voices leave
+    /// a breath after theirs.
+    private let neuralTail = 0.12
 
     init() {
         engine.attach(player)
@@ -133,7 +167,7 @@ final class SpeechPlayer {
     }
 
     /// Plays [items] from [index], replacing whatever was queued.
-    func start(items: [SpeechItem], at index: Int, voice: AVSpeechSynthesisVoice?) {
+    func start(items: [SpeechItem], at index: Int, voice: ReadingVoice) {
         halt()
         guard index < items.count else { return }
         self.items = items
@@ -142,6 +176,10 @@ final class SpeechPlayer {
         firstIndex = index
         renderIndex = index
         oddities = 0
+        pausedFor = -1
+        neuralCount = 0
+        neuralFailures = 0
+        neuralSlow = 0
         guard startEngine() else { return }
         player.play()
         isPrimed = true
@@ -195,6 +233,8 @@ final class SpeechPlayer {
         timer?.cancel()
         timer = nil
         job = nil
+        neuralTask?.cancel()
+        neuralTask = nil
         synthesizer.stopSpeaking(at: .immediate)
         player.stop()
         pending = [:]
@@ -217,19 +257,95 @@ final class SpeechPlayer {
 
     // MARK: - Rendering
 
-    private func renderNext(attempt: Int = 0) {
+    /// [neural] false is the phone's voice taking over a sentence from Kokoro.
+    private func renderNext(attempt: Int = 0, neural: Bool = true) {
         guard job == nil, isPrimed, renderIndex < items.count, renderIndex <= playingIndex + lookahead else { return }
         let idx = renderIndex
         let item = items[idx]
-        if attempt == 0 && item.pauseBefore && idx != firstIndex { scheduleSilence(seconds: headingPause, for: idx) }
+        if item.pauseBefore && idx != firstIndex && pausedFor != idx {
+            pausedFor = idx
+            scheduleSilence(seconds: headingPause, for: idx)
+        }
+        // Asked at every sentence: Kokoro joins in when it has loaded, and drops
+        // out while it rests.
+        if neural, attempt == 0, case .kokoro(let name, _) = voice, KokoroVoices.shared.isUsable {
+            return renderNeural(idx, item.text, name)
+        }
         let utterance = AVSpeechUtterance(string: item.text)
         // The last try is with the phone's default voice, in case the chosen one is
         // what fails (a voice that was deleted, or one that can't be rendered).
-        if attempt < 2, let voice { utterance.voice = voice }
+        if attempt < 2, let chosen = voice.system { utterance.voice = chosen }
         jobToken += 1
         job = RenderJob(index: idx, token: jobToken, utterance: utterance, attempt: attempt)
         synthesizer.write(utterance,
                           toBufferCallback: SpeechPlayer.bufferHandler(self, generation, jobToken, format))
+    }
+
+    private func renderNeural(_ idx: Int, _ text: String, _ name: String) {
+        jobToken += 1
+        let token = jobToken, gen = generation, target = format, tail = neuralTail
+        // Kokoro makes speech many times faster than it is spoken. A sentence that
+        // isn't there in the time it would take to say twice over isn't coming.
+        job = RenderJob(index: idx, token: token, utterance: nil, attempt: 0,
+                        limit: min(40, max(12, Double(text.count) * 0.1)))
+        neuralTask = Task { [weak self] in
+            let began = Date()
+            do {
+                let out = try await KokoroVoices.shared.synthesize(text, voice: name)
+                let took = Date().timeIntervalSince(began)
+                let peak = out.samples.reduce(Float(0)) { max($0, abs($1)) }
+                let buffer = SpeechPlayer.buffer(samples: out.samples, rate: out.rate, tail: tail, to: target)
+                self?.neuralRendered(gen, token, buffer, took: took,
+                                     speech: Double(out.samples.count) / Double(max(out.rate, 1)), peak: peak)
+            } catch {
+                self?.neuralFailed(gen, token, error.localizedDescription)
+            }
+        }
+    }
+
+    private func neuralRendered(_ gen: Int, _ token: Int, _ buffer: AVAudioPCMBuffer?,
+                                took: Double, speech: Double, peak: Float) {
+        guard gen == generation, let job, job.token == token else { return }
+        guard let buffer else { return neuralFailed(gen, token, "no sound") }
+        neuralFailures = 0
+        neuralCount += 1
+        // The first few, for Settings → Diagnostics: how fast this phone makes them.
+        if neuralCount <= 5 {
+            onLog?(String(format: "Kokoro %d: %.1f s of speech in %.1f s, peak %.2f", job.index + 1, speech, took, peak))
+        }
+        if took > speech && took > 2 {
+            neuralSlow += 1
+            if neuralSlow >= 3 {
+                neuralSlow = 0
+                KokoroVoices.shared.rest(600, because: "sentences take longer to make than to say")
+            }
+        } else {
+            neuralSlow = 0
+        }
+        schedule(buffer, for: job.index)
+        complete(job)
+    }
+
+    private func neuralFailed(_ gen: Int, _ token: Int, _ why: String) {
+        guard gen == generation, let job, job.token == token else { return }
+        odd("Kokoro could not read \(job.index + 1): \(why)")
+        neuralFailures += 1
+        if neuralFailures >= 3 {
+            neuralFailures = 0
+            KokoroVoices.shared.rest(120, because: "three sentences in a row failed")
+        }
+        self.job = nil
+        renderNext(neural: false)
+    }
+
+    private func neuralTimedOut(_ job: RenderJob) {
+        neuralTask?.cancel()
+        neuralTask = nil
+        // Whatever it is stuck on keeps the model busy, so the next sentences would
+        // wait behind it: a long rest, not a retry.
+        KokoroVoices.shared.rest(1800, because: "sentence \(job.index + 1) took too long")
+        self.job = nil
+        renderNext(neural: false)
     }
 
     private func received(_ buffer: AVAudioPCMBuffer, _ gen: Int, _ token: Int) {
@@ -261,7 +377,7 @@ final class SpeechPlayer {
     }
 
     private func utteranceEnded(_ id: ObjectIdentifier) {
-        guard let job, ObjectIdentifier(job.utterance) == id else { return }
+        guard let job, let utterance = job.utterance, ObjectIdentifier(utterance) == id else { return }
         job.finishedAt = Date()
         check()
     }
@@ -272,6 +388,11 @@ final class SpeechPlayer {
         guard isPrimed else { return }
         guard let job else { return renderNext() }
         let now = Date()
+        if job.utterance == nil {
+            // Kokoro's: it ends in neuralRendered or neuralFailed, or here.
+            if now.timeIntervalSince(job.started) > job.limit { neuralTimedOut(job) }
+            return
+        }
         if let end = job.endMark {
             // The next write() waits for the synthesizer to be finished with this
             // one, but not for long: the sound is all here already.
@@ -406,6 +527,40 @@ final class SpeechPlayer {
         return out
     }
 
+    /// Kokoro's samples (24 kHz) as one buffer in the engine's format, with [tail]
+    /// seconds of silence after them.
+    nonisolated private static func buffer(samples: [Float], rate: Int, tail: Double,
+                                           to target: AVAudioFormat) -> AVAudioPCMBuffer? {
+        guard !samples.isEmpty, rate > 0,
+              let source = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 1) else { return nil }
+        let pad = Int(tail * Double(rate))
+        let frames = AVAudioFrameCount(samples.count + pad)
+        guard let input = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: frames),
+              let data = input.floatChannelData else { return nil }
+        input.frameLength = frames
+        samples.withUnsafeBufferPointer { from in
+            if let base = from.baseAddress { data[0].update(from: base, count: samples.count) }
+        }
+        (data[0] + samples.count).update(repeating: 0, count: pad)
+        guard let converter = AVAudioConverter(from: source, to: target) else { return nil }
+        let capacity = AVAudioFrameCount(Double(frames) * target.sampleRate / source.sampleRate) + 1024
+        guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return nil }
+        var given = false
+        var error: NSError?
+        // The whole sentence is here, so the converter may finish: nothing follows.
+        let status = converter.convert(to: out, error: &error) { _, inputStatus in
+            if given {
+                inputStatus.pointee = .endOfStream
+                return nil
+            }
+            given = true
+            inputStatus.pointee = .haveData
+            return input
+        }
+        guard status != .error, out.frameLength > 0 else { return nil }
+        return out
+    }
+
     nonisolated private static func playedHandler(
         _ owner: SpeechPlayer, _ gen: Int, _ idx: Int
     ) -> AVAudioPlayerNodeCompletionHandler {
@@ -417,6 +572,31 @@ final class SpeechPlayer {
 
 /// Which voice reads a page.
 enum Voices {
+    /// Whether a stored voice setting names a voice this phone has.
+    static func isKnown(_ id: String) -> Bool {
+        KokoroVoices.name(of: id) != nil || voice(id: id) != nil
+    }
+
+    /// The reader for a page. [language] is what the page says it is in and
+    /// [detected] what its text looks like, either of which may be missing.
+    ///
+    /// A Kokoro voice only speaks English, and reads anything else as English
+    /// sounds, so it gets a page only when the text itself looks English (or is too
+    /// short to tell and the page doesn't say otherwise): plenty of pages in other
+    /// languages carry lang="en" from a template. The phone's voices go by what the
+    /// page says first, as before.
+    static func reading(language: String?, detected: String?, selected: String) -> ReadingVoice {
+        let page = language ?? detected
+        guard let name = KokoroVoices.name(of: selected) else {
+            return .system(forPage(language: page, selected: selected))
+        }
+        let spoken = (detected ?? language ?? "en").replacingOccurrences(of: "_", with: "-").lowercased()
+        guard spoken == "en" || spoken.hasPrefix("en-") else {
+            return .system(forPage(language: detected ?? language, selected: ""))
+        }
+        return .kokoro(name: name, fallback: forPage(language: page ?? "en", selected: ""))
+    }
+
     static var all: [AVSpeechSynthesisVoice] {
         AVSpeechSynthesisVoice.speechVoices().filter { !$0.voiceTraits.contains(.isNoveltyVoice) }
     }

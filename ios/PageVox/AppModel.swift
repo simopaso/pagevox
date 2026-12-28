@@ -75,7 +75,10 @@ final class AppModel: ObservableObject {
         if demo.bool(forKey: "play") {
             Task {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
-                if await readShownPage(quiet: false) { narrator.play() }
+                // The Play button's own path: it waits for a page that a slow
+                // build machine is still starting, where reading the page here
+                // directly gave up and the test read nothing.
+                await startReading()
             }
         }
         switch demo.string(forKey: "show") {

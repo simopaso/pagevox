@@ -1,5 +1,6 @@
 import AVFoundation
 import MediaPlayer
+import NaturalLanguage
 import PageVoxCore
 import UIKit
 import WebKit
@@ -26,6 +27,8 @@ final class Narrator: ObservableObject {
     @Published private(set) var log: [String] = []
 
     private(set) var language: String?
+    /// What the text itself looks like, whatever the page says: see Voices.reading.
+    private var detectedLanguage: String?
     private(set) var nextUrl: String?
     /// The cleaned text the voice reads, at the same indices as [display].
     private var spoken: [String] = []
@@ -51,6 +54,11 @@ final class Narrator: ObservableObject {
         speech.onSentenceStart = { [weak self] i in self?.sentenceStarted(i) }
         speech.onQueueEnd = { [weak self] in self?.pageFinished() }
         speech.onLog = { [weak self] in self?.note($0) }
+        KokoroVoices.shared.onLog = { [weak self] in self?.note($0) }
+        KokoroVoices.shared.reportLastRun()
+        // Loaded now, so that it is there by the time play is pressed. Only when
+        // one is the chosen voice: it is a few hundred megabytes of memory.
+        if KokoroVoices.name(of: store.selectedVoice) != nil { KokoroVoices.shared.prepare() }
         setUpRemoteCommands()
         observeAudioSession()
     }
@@ -75,6 +83,21 @@ final class Narrator: ObservableObject {
         return durationsMs[max(0, i)...].reduce(0, +)
     }
 
+    /// The language the first few paragraphs are written in, when there is enough
+    /// text to say and the answer is clear.
+    private static func detectLanguage(_ sentences: [String]) -> String? {
+        var sample = ""
+        for sentence in sentences {
+            sample += sentence + " "
+            if sample.count > 1500 { break }
+        }
+        guard sample.count >= 200 else { return nil }
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(sample)
+        guard let best = recognizer.languageHypotheses(withMaximum: 1).first, best.value > 0.8 else { return nil }
+        return best.key.rawValue
+    }
+
     // MARK: - The page
 
     /// Makes [url] the page being read, from its extracted blocks. Reading of
@@ -90,6 +113,7 @@ final class Narrator: ObservableObject {
         sectionStarts = n.sectionStarts.map { $0.intValue }
         sectionTitles = n.sectionTitles
         language = ex.lang.isEmpty ? nil : ex.lang
+        detectedLanguage = Narrator.detectLanguage(n.spoken)
         nextUrl = acceptNextUrl(page: url, candidate: ex.next)
         imageUrl = isWebUrl(ex.image) ? ex.image : nil
         durationsMs = n.display.map(Narrator.estimateMs)
@@ -142,8 +166,15 @@ final class Narrator: ObservableObject {
             updateNowPlaying()
             return
         }
-        let voice = Voices.forPage(language: language, selected: store.selectedVoice)
-        note("Voice: \(voice?.name ?? "default") (\(voice?.language ?? "-"), quality \(voice.map(Voices.rank) ?? 0)), speed \(store.speechRate)")
+        let voice = Voices.reading(language: language, detected: detectedLanguage, selected: store.selectedVoice)
+        let system = voice.system
+        var who = "\(system?.name ?? "default") (\(system?.language ?? "-"), quality \(system.map(Voices.rank) ?? 0))"
+        if case .kokoro(let name, _) = voice {
+            // Also the retry after a download that failed.
+            KokoroVoices.shared.prepare()
+            who = "Kokoro \(name)" + (KokoroVoices.shared.isUsable ? "" : ", not ready") + "; behind it \(who)"
+        }
+        note("Voice: \(who), text looks \(detectedLanguage ?? "-"), speed \(store.speechRate)")
         let items = spoken.indices.map { SpeechItem(text: spoken[$0], pauseBefore: sectionStarts.contains($0)) }
         speech.start(items: items, at: start, voice: voice)
     }

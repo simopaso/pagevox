@@ -10,11 +10,18 @@ options:
     # current phone; there is no older device to support.
     iOS: "27.1"
   developmentLanguage: en
+packages:
+  # The Kokoro voices (ios/PageVox/KokoroVoices.swift): the models' runtime and the
+  # English text-to-phoneme front end. Apache-2.0, no GPL parts. Pinned to one
+  # release: there is no Mac to find out on what a new one changed.
+  FluidAudio:
+    url: https://github.com/FluidInference/FluidAudio.git
+    exactVersion: "0.18.8"
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.3"
-    CURRENT_PROJECT_VERSION: "6"
+    MARKETING_VERSION: "1.4"
+    CURRENT_PROJECT_VERSION: "7"
     # Built unsigned: the free Apple ID signs it on the PC when it's installed.
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_REQUIRED: "NO"
@@ -38,6 +45,7 @@ targets:
         embed: false
       # "PageVox" in the share sheet.
       - target: PageVoxShare
+      - package: FluidAudio
     scheme: {}
     settings:
       base:
@@ -79,6 +87,12 @@ targets:
         # Plain-http pages and text files, as the Android app allows.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
+        # Puts an "Allow Cross-Website Tracking" switch on PageVox's page in the
+        # iPhone's Settings. An embedded browser otherwise blocks third-party
+        # cookies with no way round it, and a sign-in that runs in a frame from
+        # another site needs them (the Android app turns them on for the same
+        # reason). Off unless the user turns it on.
+        NSCrossWebsiteTrackingUsageDescription: "PageVox is a web browser. Some sites' sign-in pages need cookies from another site to work."
         ITSAppUsesNonExemptEncryption: false
   # The share-sheet entry that sends a page or a link to the app. With a free Apple
   # ID it is one more app identifier for the installing tool to register.

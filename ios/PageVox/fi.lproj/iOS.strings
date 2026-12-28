@@ -22,3 +22,11 @@
 "intent_read_page_about" = "Avaa verkkosivun PageVoxissa ja lukee sen ääneen.";
 "intent_page" = "Sivu";
 "intent_nothing" = "PageVoxissa avoinna olevalla sivulla ei ole luettavaa.";
+"kokoro_title" = "Kokoro (englanti)";
+"kokoro_about" = "Luonnollisen kuuloisia ääniä, jotka tuotetaan puhelimessa. Ne lukevat englanninkieliset sivut; muut kielet lukee paras asennettu ääni. Puhelimen oma ääni lukee, kunnes ne ovat valmiina.";
+"kokoro_not_downloaded" = "Äänen valitseminen lataa noin 150 Mt.";
+"kokoro_downloading" = "Ladataan: %d %%";
+"kokoro_preparing" = "Valmistellaan…";
+"kokoro_downloaded" = "Ladattu, %d Mt.";
+"kokoro_failed" = "Käyttöönotto ei onnistunut: %@";
+"kokoro_delete" = "Poista ladatut äänet";

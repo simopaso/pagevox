@@ -198,7 +198,7 @@ final class Store: ObservableObject {
         if let v = s["readerMode"] as? Bool { readerMode = v }
         if let v = s["followAlong"] as? Bool { followAlong = v }
         if let v = s["continueToNextFile"] as? Bool { continueToNextFile = v }
-        if let v = s["selectedVoice"] as? String { selectedVoice = Voices.voice(id: v) != nil ? v : "" }
+        if let v = s["selectedVoice"] as? String { selectedVoice = Voices.isKnown(v) ? v : "" }
         history = Array(backup.history.prefix(historyLimit))
         bookmarks = backup.bookmarks
     }

@@ -142,6 +142,18 @@ if [ "$WAY" = Closed ]; then
   sleep 50
   echo "--- reading"; applog 60 | grep -v colors
 fi
+# The same with a Kokoro voice chosen, on a long page. The phone's voice reads while
+# the models download (about 150 MB) and load; then the log has "Kokoro: ready" and
+# a line per sentence with how long it took to make. Its first sentences are kept
+# as sound files, since nobody is here to hear the simulator.
+if [ "$WAY" = Closed ]; then
+  xcrun simctl launch --terminate-running-process "$DUO" $APP -lastUrl "$WIKI" \
+    -selectedVoice "kokoro:am_puck" -play YES > /dev/null
+  sleep 200
+  echo "--- Kokoro"; applog 150 | grep -v colors
+  cp "$(xcrun simctl get_app_container "$DUO" $APP data)"/Documents/kokoro-*.wav "$OUT/" 2>&1 | tail -1
+  du -sh "$(xcrun simctl get_app_container "$DUO" $APP data)/Library/Application Support/Kokoro" 2>&1 | tail -1
+fi
 # Opening the phone with the app running: the layout changes from one side to two
 # under a page that is already loaded, and the page has to come along.
 if [ "$WAY" = Closed ]; then

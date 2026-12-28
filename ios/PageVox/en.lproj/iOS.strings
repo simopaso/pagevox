@@ -22,3 +22,11 @@
 "intent_read_page_about" = "Opens a web page in PageVox and reads it aloud.";
 "intent_page" = "Page";
 "intent_nothing" = "There is nothing to read on the page that is open in PageVox.";
+"kokoro_title" = "Kokoro (English)";
+"kokoro_about" = "Natural-sounding voices that are made on the phone itself. They read pages in English; other languages are read by the best installed voice. The phone's own voice reads until they are ready.";
+"kokoro_not_downloaded" = "Choosing one downloads about 150 MB.";
+"kokoro_downloading" = "Downloading: %d %%";
+"kokoro_preparing" = "Getting ready…";
+"kokoro_downloaded" = "Downloaded, %d MB.";
+"kokoro_failed" = "Could not be set up: %@";
+"kokoro_delete" = "Delete the downloaded voices";
