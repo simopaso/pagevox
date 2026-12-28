@@ -130,6 +130,12 @@ final class KokoroVoices: ObservableObject {
                 let manager = KokoroAneManager(defaultVoice: KokoroVoices.all[0].name, directory: directory,
                                                computeUnits: .cpuOnly)
                 try await manager.initialize(preloadVoices: Set(KokoroVoices.all.map(\.name)))
+                // The first sentence after loading takes much longer than the rest
+                // (in the simulator 14 s against 5), which was a silence where
+                // Kokoro took over from the phone's voice. So it is made here, for
+                // nobody, before the voices count as ready.
+                _ = try? await manager.synthesizeDetailed(text: "The voice is getting ready to read the page.",
+                                                          voice: KokoroVoices.all[0].name)
                 KokoroVoices.shared.loaded(manager, epoch, seconds: Date().timeIntervalSince(began))
             } catch {
                 KokoroVoices.shared.failed(error, epoch)

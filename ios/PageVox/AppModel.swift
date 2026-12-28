@@ -84,7 +84,7 @@ final class AppModel: ObservableObject {
         switch demo.string(forKey: "show") {
         case "library": showLibrary = true
         case "contents": showContents = true
-        case "settings": showSettings = true
+        case "settings", "voices": showSettings = true
         default: break
         }
         if demo.bool(forKey: "prepare") {

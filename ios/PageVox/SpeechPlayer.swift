@@ -294,7 +294,7 @@ final class SpeechPlayer {
                 let out = try await KokoroVoices.shared.synthesize(text, voice: name)
                 let took = Date().timeIntervalSince(began)
                 let peak = out.samples.reduce(Float(0)) { max($0, abs($1)) }
-                let buffer = SpeechPlayer.buffer(samples: out.samples, rate: out.rate, tail: tail, to: target)
+                let buffer = SpeechPlayer.buffer(samples: out.samples, rate: out.rate, peak: peak, tail: tail, to: target)
                 self?.neuralRendered(gen, token, buffer, took: took,
                                      speech: Double(out.samples.count) / Double(max(out.rate, 1)), peak: peak)
             } catch {
@@ -528,8 +528,10 @@ final class SpeechPlayer {
     }
 
     /// Kokoro's samples (24 kHz) as one buffer in the engine's format, with [tail]
-    /// seconds of silence after them.
-    nonisolated private static func buffer(samples: [Float], rate: Int, tail: Double,
+    /// seconds of silence after them. The model writes at its own level and now and
+    /// then goes past full scale ([peak] over 1), which would clip: such a sentence
+    /// is turned down to fit.
+    nonisolated private static func buffer(samples: [Float], rate: Int, peak: Float, tail: Double,
                                            to target: AVAudioFormat) -> AVAudioPCMBuffer? {
         guard !samples.isEmpty, rate > 0,
               let source = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 1) else { return nil }
@@ -542,6 +544,10 @@ final class SpeechPlayer {
             if let base = from.baseAddress { data[0].update(from: base, count: samples.count) }
         }
         (data[0] + samples.count).update(repeating: 0, count: pad)
+        if peak > 0.98 {
+            let gain = 0.98 / peak
+            for i in 0..<samples.count { data[0][i] *= gain }
+        }
         guard let converter = AVAudioConverter(from: source, to: target) else { return nil }
         let capacity = AVAudioFrameCount(Double(frames) * target.sampleRate / source.sampleRate) + 1024
         guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return nil }

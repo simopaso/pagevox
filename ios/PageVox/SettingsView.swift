@@ -157,7 +157,7 @@ struct BackupDocument: FileDocument {
 ///
 /// The Kokoro voices come first after Automatic: they are the app's own, far better
 /// than what the phone has, and the one thing here that the app does download.
-private struct VoicePicker: View {
+struct VoicePicker: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var kokoro = KokoroVoices.shared
 

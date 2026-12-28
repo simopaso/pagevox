@@ -153,6 +153,8 @@ if [ "$WAY" = Closed ]; then
   echo "--- Kokoro"; applog 150 | grep -v colors
   cp "$(xcrun simctl get_app_container "$DUO" $APP data)"/Documents/kokoro-*.wav "$OUT/" 2>&1 | tail -1
   du -sh "$(xcrun simctl get_app_container "$DUO" $APP data)/Library/Application Support/Kokoro" 2>&1 | tail -1
+  # The voice list, with the Kokoro voices downloaded and one of them chosen.
+  shot "$WAY-light-voices" -lastUrl "" -selectedVoice "kokoro:am_puck" -show voices
 fi
 # Opening the phone with the app running: the layout changes from one side to two
 # under a page that is already loaded, and the page has to come along.

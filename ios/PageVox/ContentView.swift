@@ -68,7 +68,16 @@ struct ContentView: View {
             .onChange(of: model.paneHidden) { _, _ in model.layoutChanged(wide: wide, screen: screen) }
         }
         .sheet(isPresented: $model.showSettings) {
-            NavigationStack { SettingsView() }.preferredColorScheme(model.page.systemScheme)
+            NavigationStack {
+                #if DEBUG
+                // "-show voices", for the pictures: the voice list is a page inside
+                // Settings that nothing can open from outside.
+                if UserDefaults.standard.string(forKey: "show") == "voices" { VoicePicker() } else { SettingsView() }
+                #else
+                SettingsView()
+                #endif
+            }
+            .preferredColorScheme(model.page.systemScheme)
         }
         .sheet(isPresented: $model.showLog) {
             NavigationStack { LogView() }.preferredColorScheme(model.page.systemScheme)
