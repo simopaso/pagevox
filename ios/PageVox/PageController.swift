@@ -430,8 +430,46 @@ extension PageController: WKUIDelegate {
 }
 
 /// The page view in SwiftUI. It hands over the controller's view, never a new one.
+/// The one web view, in whichever layout is on screen.
+///
+/// It is not handed to SwiftUI itself. Opening or closing the phone, or hiding the
+/// second side, swaps one layout for another, and SwiftUI builds the new one's
+/// views before it takes the old one's down: given the web view directly, the old
+/// layout would take it off the screen again on its way out, and the page would be
+/// blank until the app was restarted. Each layout gets a holder of its own, the
+/// newest holder takes the web view, and an old holder that goes takes nothing
+/// with it. The Android app's movableContentOf, for the same reason: the page must
+/// not be loaded again, or the sentences being read are gone.
 struct PageView: UIViewRepresentable {
     let controller: PageController
-    func makeUIView(context: Context) -> WKWebView { controller.webView }
-    func updateUIView(_ view: WKWebView, context: Context) {}
+    func makeUIView(context: Context) -> PageHolder { PageHolder(controller.webView) }
+    func updateUIView(_ view: PageHolder, context: Context) {}
+}
+
+final class PageHolder: UIView {
+    private let page: WKWebView
+
+    init(_ page: WKWebView) {
+        self.page = page
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not from a storyboard") }
+
+    /// Only on coming onto the screen: a holder on its way out never takes the
+    /// web view back from the one that replaced it.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, page.superview !== self else { return }
+        page.removeFromSuperview()
+        page.translatesAutoresizingMaskIntoConstraints = true
+        page.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        page.frame = bounds
+        addSubview(page)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if page.superview === self { page.frame = bounds }
+    }
 }

@@ -1,5 +1,9 @@
 import SwiftUI
 
+/// As a tab of the second side a list's rows start at the very edge of that side,
+/// against the page; in a sheet they get the system's margins.
+private let panelRowInsets = EdgeInsets(top: 8, leading: 18, bottom: 8, trailing: 18)
+
 /// Continue listening, bookmarks and history: the Android app's LibrarySheet. A
 /// sheet on a phone; on a wide screen a tab of the second side ([inPanel]), which
 /// has the title and the way out.
@@ -44,6 +48,7 @@ struct LibraryView: View {
                         }
                     }
                     .listRowBackground(Color.clear)
+                    .listRowInsets(inPanel ? panelRowInsets : nil)
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
@@ -140,6 +145,7 @@ struct ContentsView: View {
                             }
                             .buttonStyle(.plain)
                             .listRowBackground(Color.clear)
+                            .listRowInsets(inPanel ? panelRowInsets : nil)
                             .id(i)
                         }
                     }

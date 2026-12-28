@@ -142,4 +142,15 @@ if [ "$WAY" = Closed ]; then
   sleep 50
   echo "--- reading"; applog 60 | grep -v colors
 fi
+# Opening the phone with the app running: the layout changes from one side to two
+# under a page that is already loaded, and the page has to come along.
+if [ "$WAY" = Closed ]; then
+  xcrun simctl launch --terminate-running-process "$DUO" $APP -lastUrl "" -prepare YES > /dev/null
+  sleep 8
+  echo "--- opening while running"
+  unfold | tail -3
+  sleep 5
+  xcrun simctl io "$DUO" screenshot --display=primary-1 "$OUT/Unfolded-while-running-inner.png" 2>&1 | grep -i error
+  applog 20 | grep -v colors
+fi
 ls -la "$OUT"
