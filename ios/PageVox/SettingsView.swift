@@ -194,7 +194,9 @@ private struct SettingsAction: View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).foregroundStyle(destructive ? Color.red : Color.primary)
-                Text(detail).font(.caption).foregroundStyle(.secondary)
+                // The colour itself: ".secondary" inside a button is a pale
+                // shade of the button's tint, not the grey of the other rows.
+                Text(detail).font(.caption).foregroundStyle(Color.secondary)
             }
         } icon: {
             Image(systemName: symbol).foregroundStyle(destructive ? Color.red : Color.accentColor)
@@ -313,6 +315,8 @@ struct BackupDocument: FileDocument {
 struct VoicePicker: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var kokoro = KokoroVoices.shared
+    /// The download is 150 MB to fetch again: deleting it asks first.
+    @State private var confirmDelete = false
 
     var body: some View {
         let groups = Dictionary(grouping: Voices.all, by: \.language)
@@ -333,15 +337,19 @@ struct VoicePicker: View {
                     row(id: v.id, name: v.label, detail: nil)
                 }
                 if kokoro.state != .notDownloaded {
-                    Button(I("kokoro_delete"), role: .destructive) {
-                        // Before the files go: a chosen Kokoro voice would
-                        // download them again at the next play.
-                        if KokoroVoices.name(of: model.store.selectedVoice) != nil {
-                            model.store.selectedVoice = ""
-                            model.narrator.voiceChanged()
+                    Button(I("kokoro_delete"), role: .destructive) { confirmDelete = true }
+                        .confirmationDialog(I("kokoro_delete"), isPresented: $confirmDelete, titleVisibility: .visible) {
+                            Button(I("kokoro_delete"), role: .destructive) {
+                                // Before the files go: a chosen Kokoro voice
+                                // would download them again at the next play.
+                                if KokoroVoices.name(of: model.store.selectedVoice) != nil {
+                                    model.store.selectedVoice = ""
+                                    model.narrator.voiceChanged()
+                                }
+                                kokoro.delete()
+                            }
+                            Button(L("cancel"), role: .cancel) {}
                         }
-                        kokoro.delete()
-                    }
                 }
             } header: {
                 Text(I("kokoro_title"))

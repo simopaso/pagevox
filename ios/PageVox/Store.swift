@@ -266,7 +266,7 @@ final class Store: ObservableObject {
             let shelf = TextCore.shared.series(urls: urls).map { group -> SeriesShape in
                 let members = group.members.map { $0.intValue }
                 return SeriesShape(key: group.key, members: members, numbers: group.numbers.map { $0.intValue },
-                                   title: TextCore.shared.seriesTitle(titles: members.map { history[$0].title }))
+                                   title: Store.readable(TextCore.shared.seriesTitle(titles: members.map { history[$0].title })))
             }
             seriesCache = (key, shelf)
         }
@@ -276,6 +276,18 @@ final class Store: ObservableObject {
             guard let current = parts.first(where: { $0.page.url == history[newest].url }) else { return nil }
             return Series(id: shape.key, title: shape.title, parts: parts, current: current)
         }
+    }
+
+    /// "harbour-lights" as "Harbour lights": a story whose parts are text files
+    /// has only their names to go by. A title with a space in it is one a person
+    /// wrote, and is left as it is.
+    static func readable(_ title: String) -> String {
+        guard !title.contains(" "), title.contains("-") || title.contains("_") else { return title }
+        let spaced = title.replacingOccurrences(of: "-", with: " ")
+            .replacingOccurrences(of: "_", with: " ")
+            .trimmingCharacters(in: .whitespaces)
+        if spaced.isEmpty { return title }
+        return spaced.prefix(1).uppercased() + String(spaced.dropFirst())
     }
 
     // MARK: - Bookmarks

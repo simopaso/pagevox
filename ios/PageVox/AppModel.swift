@@ -231,7 +231,9 @@ final class AppModel: ObservableObject {
 
     /// A page from a Shortcut: open it and read it aloud.
     func openAndRead(_ url: String) {
-        guard isWebUrl(url) else { return }
+        // The manual too, from the library: any address that names it is loaded
+        // as the bundled one (PageController.load), never as the file it says.
+        guard isWebUrl(url) || isManualUrl(url) else { return }
         if narrator.isReading(url) && narrator.hasPage && isReadingShownPage {
             Task { await startReading() }
             return

@@ -78,9 +78,15 @@ struct LibraryView: View {
         } else {
             List {
                 ForEach(list) { page in
-                    Button { open(page.url) } label: { PageRow(page: page, rate: model.store.speechRate) }
-                        .buttonStyle(.plain)
-                        .contextMenu { rowMenu(page, in: current) }
+                    HStack(spacing: 8) {
+                        Button { open(page.url) } label: { PageRow(page: page, rate: model.store.speechRate) }
+                            .buttonStyle(.plain)
+                        // What is being listened to goes on at one touch: the
+                        // row opens the page, this opens it and reads on.
+                        if current == .continueListening { ReadOnButton { read(page.url) } }
+                    }
+                    .contextMenu { rowMenu(page, in: current) }
+                    .alignmentGuide(.listRowSeparatorLeading) { _ in rowTextLeading }
                 }
                 .onDelete { offsets in
                     for i in offsets { remove(list[i], in: current) }
@@ -125,6 +131,12 @@ struct LibraryView: View {
         if !inPanel { model.showLibrary = false }
     }
 
+    /// Opens the page and reads on from its place.
+    private func read(_ url: String) {
+        model.openAndRead(url)
+        if !inPanel { model.showLibrary = false }
+    }
+
     // MARK: Series
 
     @ViewBuilder
@@ -135,20 +147,24 @@ struct LibraryView: View {
             List {
                 ForEach(all) { series in
                     let open = expanded.contains(series.id)
+                    let target = series.currentIsDone ? series.nextUrl ?? series.current.page.url
+                                                      : series.current.page.url
                     SeriesRow(series: series, rate: model.store.speechRate, expanded: open,
-                              go: { self.open(series.currentIsDone ? series.nextUrl ?? series.current.page.url
-                                                                    : series.current.page.url) },
+                              go: { self.open(target) },
+                              read: { self.read(target) },
                               toggle: {
                                   withAnimation(.easeInOut(duration: 0.2)) {
                                       expanded.formSymmetricDifference([series.id])
                                   }
                               })
+                        .alignmentGuide(.listRowSeparatorLeading) { _ in rowTextLeading }
                     if open {
                         ForEach(series.parts) { part in
                             Button { self.open(part.page.url) } label: {
                                 PartRow(part: part, current: part.id == series.current.id)
                             }
                             .buttonStyle(.plain)
+                            .alignmentGuide(.listRowSeparatorLeading) { _ in rowTextLeading }
                         }
                     }
                 }
@@ -188,13 +204,25 @@ struct SiteTile: View {
             if manual {
                 Image(systemName: "book.fill").font(.subheadline)
             } else {
-                Text(site.isEmpty ? "?" : String(site.prefix(1)).uppercased())
+                Text(SiteTile.letter(site))
                     .font(.headline.weight(.semibold))
             }
         }
         .foregroundStyle(.white)
         .frame(width: 36, height: 36)
         .accessibilityHidden(true)
+    }
+
+    /// The first letter of the name a person knows the site by: W for
+    /// en.wikipedia.org and for wikipedia.co.uk, not the E of a language edition.
+    static func letter(_ site: String) -> String {
+        var labels = site.split(separator: ".").map(String.init)
+        if labels.count > 1 { labels.removeLast() }
+        // "co" in "co.uk": a short ending in front of a country's.
+        if labels.count > 1, let last = labels.last, last.count <= 3,
+           ["co", "com", "org", "net", "ac", "gov", "edu"].contains(last) { labels.removeLast() }
+        guard let first = labels.last?.first else { return "?" }
+        return String(first).uppercased()
     }
 
     /// From the name itself, not from Swift's hash, which changes at every start.
@@ -251,6 +279,11 @@ private struct PageRow: View {
     }
 }
 
+/// Where a library row's text starts: past the site tile. The lines between rows
+/// start there too. Left to itself the system starts each line at the row's
+/// first text, which is the tile's letter on one row and the title on the next.
+private let rowTextLeading: CGFloat = 48
+
 /// "43% · 12 min left" over a thin bar.
 private struct ReadingProgress: View {
     let page: WebPage
@@ -281,6 +314,7 @@ private struct SeriesRow: View {
     let rate: Double
     let expanded: Bool
     let go: () -> Void
+    let read: () -> Void
     let toggle: () -> Void
 
     var body: some View {
@@ -300,8 +334,10 @@ private struct SeriesRow: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                             if series.nextUrl != nil {
-                                Label(series.nextNumber.map { String(format: I("series_up_next"), $0) }
-                                      ?? I("series_up_next_plain"), systemImage: "play.circle.fill")
+                                // Words only: the play symbol is the button
+                                // at the row's end.
+                                Text(series.nextNumber.map { String(format: I("series_up_next"), $0) }
+                                     ?? I("series_up_next_plain"))
                                     .font(.subheadline.weight(.medium))
                                     .foregroundStyle(Color.accentColor)
                                     .padding(.top, 2)
@@ -320,6 +356,8 @@ private struct SeriesRow: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            // Nothing to read on in a story that has been read to its end.
+            if !(series.currentIsDone && series.nextUrl == nil) { ReadOnButton(action: read) }
             Button(action: toggle) {
                 HStack(spacing: 4) {
                     Text(verbatim: "\(series.parts.count)").font(.caption.monospacedDigit())
@@ -337,6 +375,24 @@ private struct SeriesRow: View {
             .accessibilityLabel(I("series_show_parts"))
         }
         .padding(.vertical, 4)
+    }
+}
+
+/// Opens a page and reads on from its place, in one touch.
+private struct ReadOnButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "play.circle.fill")
+                .font(.title)
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 40, height: 40)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(I("intent_continue"))
     }
 }
 
@@ -371,7 +427,7 @@ private struct PartRow: View {
                     .accessibilityLabel(I("series_finished"))
             }
         }
-        .padding(.leading, 48)
+        .padding(.leading, rowTextLeading)
         .padding(.vertical, 2)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
@@ -387,13 +443,9 @@ struct ContentsView: View {
         let n = model.narrator
         VStack(spacing: 0) {
             if !n.hasPage || !n.isReading(model.page.url) {
-                Spacer()
-                Text(L("contents_nothing_loaded")).foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
-                Spacer()
+                EmptyShelf(title: L("panel_contents"), symbol: "list.bullet", text: L("contents_nothing_loaded"))
             } else if n.sectionStarts.isEmpty {
-                Spacer()
-                Text(L("contents_no_sections")).foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
-                Spacer()
+                EmptyShelf(title: L("panel_contents"), symbol: "list.bullet", text: L("contents_no_sections"))
             } else {
                 let current = n.sectionStarts.lastIndex { $0 <= n.index }
                 ScrollViewReader { proxy in
