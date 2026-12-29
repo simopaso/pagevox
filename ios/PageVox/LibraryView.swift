@@ -320,7 +320,9 @@ private struct SeriesRow: View {
     var body: some View {
         let page = series.current.page
         let part = partName(series.current)
-        HStack(alignment: .top, spacing: 12) {
+        // Centred, like a Continue row: with the top as the line, the round
+        // button (40 pt) and the counter (30 pt) sat 5 pt apart.
+        HStack(alignment: .center, spacing: 12) {
             Button(action: go) {
                 HStack(alignment: .top, spacing: 12) {
                     SiteTile(url: page.url)
