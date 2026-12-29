@@ -130,6 +130,92 @@ final class PageController: NSObject, ObservableObject {
 
     func goBack() { webView.goBack() }
     func goForward() { webView.goForward() }
+
+    /// Asks for the page again, whether or not it has arrived yet. One that is
+    /// still on its way is asked for again when it arrives: there is nothing to
+    /// reload before that, and loading its address anew would put it in the
+    /// Back list twice.
+    func loadAgain() {
+        guard webView.url != nil else { return }
+        if navigationPending || (webView.isLoading && !hasPage) {
+            reloadOwed = true
+        } else {
+            webView.reload()
+        }
+    }
+    private var hasPage = false
+    private var reloadOwed = false
+
+    // MARK: - Back and Forward over the app's restarts
+
+    /// Where Back and Forward lead is the web view's to know, and it went with
+    /// the app whenever iOS ended it: after any longer break Back was dead on the
+    /// page the app came back to (1.8). So WebKit's own record of it, the list of
+    /// pages with how far each was scrolled, is written to a file when the app
+    /// leaves the screen and put back at launch. The page it ends on is kept
+    /// beside it: the record itself can't be read without being put to use, and
+    /// it is only wanted when the app is about to open that same page.
+    private struct SavedHistory: Codable {
+        var url: String
+        var state: Data
+    }
+
+    /// Nothing is written before the file has been read: a save from the empty
+    /// web view of a launch would be the end of it.
+    private var historyRead = false
+    /// "Clear history" was used: this run's pages are not kept either.
+    private var historyForgotten = false
+
+    private static var historyFile: URL {
+        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return folder.appendingPathComponent("page-history.plist")
+    }
+
+    func saveHistory() {
+        guard historyRead, !historyForgotten, let url = webView.url?.absoluteString, isWebUrl(url),
+              let state = webView.interactionState as? Data else { return }
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        guard let data = try? encoder.encode(SavedHistory(url: url, state: state)) else { return }
+        var file = Self.historyFile
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        guard (try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil
+        else { return }
+        // Where the user has been doesn't belong in a backup of the phone.
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? file.setResourceValues(values)
+    }
+
+    /// Puts the saved list back when it ends on [first], the page the app is
+    /// about to open, which opens that page too. False when there is nothing to
+    /// put back: the caller then opens the page itself.
+    func restoreHistory(endingOn first: String) -> Bool {
+        historyRead = true
+        guard isWebUrl(first), let data = try? Data(contentsOf: Self.historyFile),
+              let saved = try? PropertyListDecoder().decode(SavedHistory.self, from: data),
+              normalizeForCompare(saved.url) == normalizeForCompare(first) else { return false }
+        webView.interactionState = saved.state
+        // A record written by another version of iOS may be refused: then there
+        // is no page in the list, and nothing on its way.
+        let list = webView.backForwardList
+        guard list.currentItem != nil else { return false }
+        // Counts only: the log is something the user copies out of the app.
+        onLog?("History: \(list.backList.count) back, \(list.forwardList.count) forward")
+        return true
+    }
+
+    /// A page has been opened some other way before the list could be put back
+    /// (a Shortcut): from here on it is this run's list that is kept.
+    func keepHistoryFromNow() { historyRead = true }
+
+    /// With "Clear history": the file goes, and nothing more is written in this
+    /// run, or the next launch would bring back the pages that were just cleared.
+    func forgetHistory() {
+        historyForgotten = true
+        try? FileManager.default.removeItem(at: Self.historyFile)
+    }
     func reload() { webView.reload() }
     func stopLoading() { webView.stopLoading() }
 
@@ -325,6 +411,11 @@ extension PageController: WKNavigationDelegate {
         inverted = false
         updateColors()
         onCommit?(webView.url?.absoluteString ?? "")
+        hasPage = true
+        if reloadOwed {
+            reloadOwed = false
+            webView.reload()
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -340,6 +431,7 @@ extension PageController: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
                  withError error: Error) {
         navigationPending = false
+        reloadOwed = false
         let e = error as NSError
         // Not a page we stopped ourselves, nor a link handed on as a download
         // (WebKit's own error 102, "frame load interrupted"), nor a sound or
@@ -361,7 +453,11 @@ extension PageController: WKNavigationDelegate {
         if crashes.count >= 2 {
             webView.loadHTMLString("<html><body><p>\(L("page_keeps_crashing"))</p></body></html>", baseURL: nil)
         } else {
-            webView.reload()
+            // iOS ends the renderer of an app that has been away for a while, and
+            // often WebKit's network process with it, which is where the cookies
+            // with no date are held. They go back first, or the page that loads
+            // here is the site's age check or sign-in (SessionCookies.swift).
+            SessionCookies.shared.heal(atMost: 2) { [weak self] in _ = self?.webView.reload() }
         }
     }
 

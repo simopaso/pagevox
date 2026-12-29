@@ -202,6 +202,40 @@ HTML
   echo "--- cookies, first visit"; applog 30 | grep -i "cookie"
   shot "$WAY-light-cookie-again" -lastUrl "http://127.0.0.1:8765/gate.html"
   echo "--- cookies, after the app was ended"; applog 30 | grep -i "cookie"
+  # The other way they go: the app stays alive behind another app while iOS ends
+  # WebKit's helper processes, the one that holds these cookies among them. The
+  # app comes back, loads its page again, and the picture has to say "kept" again.
+  xcrun simctl launch "$DUO" com.apple.Preferences > /dev/null
+  sleep 4
+  pkill -9 -f "com.apple.WebKit.Networking"; pkill -9 -f "com.apple.WebKit.WebContent"
+  sleep 2
+  xcrun simctl launch "$DUO" $APP > /dev/null
+  sleep 9
+  xcrun simctl io "$DUO" screenshot --display=primary "$OUT/$WAY-light-cookie-dropped-outer.png" 2>&1 | grep -i error
+  echo "--- cookies, dropped under the app while it was away"; applog 40 | grep -iE "cookie|renderer"
+  # Does Back outlast the app? A page that moves on to a second one by itself,
+  # then the app behind another app (which is when the list is written), ended,
+  # and started again with no page named: it has to open the second page with
+  # one page to go back to, which the log's "History" line counts.
+  cat > "$RUNNER_TEMP/site/a.html" <<'HTML'
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>First</title>
+<body style="font: 26px -apple-system; padding: 90px 24px"><h1>First page</h1>
+<script>
+addEventListener('load', function () { setTimeout(function () { location.href = 'b.html'; }, 1500); });
+</script>
+HTML
+  cat > "$RUNNER_TEMP/site/b.html" <<'HTML'
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Second</title>
+<body style="font: 26px -apple-system; padding: 90px 24px"><h1>Second page</h1>
+<p>The Back button has to lead to the first page after the app was ended.</p>
+HTML
+  shot "$WAY-light-back-first" -lastUrl "http://127.0.0.1:8765/a.html"
+  xcrun simctl launch "$DUO" com.apple.Preferences > /dev/null
+  sleep 4
+  shot "$WAY-light-back-again"
+  echo "--- Back, after the app was ended"; applog 40 | grep -iE "history|cookie"
   kill $SITE
 fi
 # Opening the phone with the app running: the layout changes from one side to two

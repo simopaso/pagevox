@@ -76,7 +76,10 @@ final class AppModel: ObservableObject {
         // that was waiting to be written (Store.flush) is written.
         observers.append(NotificationCenter.default.addObserver(
             forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.store.flush() }
+                MainActor.assumeIsolated {
+                    self?.store.flush()
+                    self?.page.saveHistory()
+                }
             })
         applyPageSettings()
         // The first page waits for the cookies that iOS dropped when the app last
@@ -85,9 +88,15 @@ final class AppModel: ObservableObject {
         // opened a page of its own meanwhile: then that one stays.
         let first = store.startUrl
         SessionCookies.shared.onLog = { [weak self] in self?.narrator.note($0) }
+        SessionCookies.shared.onLate = { [weak self] in self?.page.loadAgain() }
         SessionCookies.shared.restore { [weak self] in
-            guard let self, self.page.webView.url == nil, !self.page.webView.isLoading else { return }
-            self.page.load(first)
+            guard let self else { return }
+            guard self.page.webView.url == nil, !self.page.webView.isLoading else {
+                return self.page.keepHistoryFromNow()
+            }
+            // With Back and Forward as they were, when the app was last on this
+            // page (PageController.restoreHistory).
+            if !self.page.restoreHistory(endingOn: first) { self.page.load(first) }
         }
         #if DEBUG
         // For the pictures (ios/tools/pictures.sh): "-show library", "-prepare YES".
@@ -345,8 +354,12 @@ final class AppModel: ObservableObject {
         appActive = active
         inBackground = phase == .background
         if !active {
+            // Also on the way back to the screen (background, inactive, active):
+            // a save looks first for cookies that WebKit dropped while the app
+            // was away, and puts them back.
             SessionCookies.shared.saveNow()
             store.flush()
+            page.saveHistory()
         }
         if !inBackground && redrawOwed {
             redrawOwed = false

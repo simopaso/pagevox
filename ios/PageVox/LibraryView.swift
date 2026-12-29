@@ -49,7 +49,10 @@ struct LibraryView: View {
             }
         }
         .confirmationDialog(L("clear_history"), isPresented: $confirmClear, titleVisibility: .visible) {
-            Button(L("clear_history"), role: .destructive) { model.store.clearHistory() }
+            Button(L("clear_history"), role: .destructive) {
+                model.store.clearHistory()
+                model.page.forgetHistory()
+            }
             Button(L("cancel"), role: .cancel) {}
         }
     }

@@ -43,7 +43,16 @@ there is no App Store release, and it is installed with a free Apple ID.
   date when the app's process ends, which on an iPhone is whenever iOS wants the
   memory, so a site's age check or sign-in came back after any longer break.
   `SessionCookies.swift` writes them to a file and puts them back before the
-  first page loads, which is what Android's web view does by itself.
+  first page loads, which is what Android's web view does by itself. iOS also
+  ends WebKit's network process under an app that is merely waiting behind
+  another one, and the cookies go with it: a cookie of the app's own stands
+  among them as a mark, and when it is gone the others are put back before the
+  page is loaded again, instead of the loss being saved.
+- **Back, after the app was ended.** The list of pages behind Back and Forward
+  is the web view's and went with the app. WebKit's record of it
+  (`interactionState`) is written to a file when the app leaves the screen and
+  put back at launch, when the app opens the page that list ends on. "Clear
+  history" removes the file.
 - **A pronunciation list.** Settings holds "say this as that" for names and
   words a voice gets wrong. It changes only the text handed to the voice (the
   matching rules are in `shared/.../Pronunciation.kt`, unit-tested), so the
