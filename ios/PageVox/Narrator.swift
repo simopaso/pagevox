@@ -66,8 +66,20 @@ final class Narrator: ObservableObject {
         return f
     }()
 
+    private static let day: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
     init(store: Store) {
         self.store = store
+        // What earlier runs wrote comes first: the question is usually what
+        // happened before iOS ended the app (Journal, below).
+        log = Journal.earlier()
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "-"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "-"
+        note("App started \(Narrator.day.string(from: Date())), version \(version) (\(build))")
         speech.rate = Float(store.speechRate)
         speech.onSentenceStart = { [weak self] i in self?.sentenceStarted(i) }
         speech.onQueueEnd = { [weak self] in self?.pageFinished() }
@@ -82,6 +94,12 @@ final class Narrator: ObservableObject {
     }
 
     var hasPage: Bool { !display.isEmpty }
+    /// The page's saved place was not found by its text when the page was read:
+    /// [index] is only the same fraction of the way through. That is right for a
+    /// page that was rewritten, and wrong for one that was read before all of its
+    /// text was there, which is why Play looks again first (AppModel.rereadIfGrown).
+    /// Over once reading or a jump has moved the place.
+    private(set) var placeGuessed = false
     /// How much text the page held when it was read; see AppModel.rereadIfGrown.
     private(set) var sourceChars = 0
     var remainingMs: Int64 { remainingMs(from: index) }
@@ -122,7 +140,9 @@ final class Narrator: ObservableObject {
     /// another page stops. [startAt] is where its position is, or nil to look up
     /// its saved place in history.
     func setPage(url: String, title: String, extraction ex: Extraction, startAt: Int? = nil) {
-        if isPlaying { stop() }
+        // A paused queue is the old text's: Play would carry on in it, with the
+        // new text's sentence numbers.
+        if isPlaying { stop() } else if speech.isPrimed { speech.invalidate() }
         let n = TextCore.shared.narrate(texts: ex.texts, tags: ex.tags, language: ex.lang)
         pageUrl = url
         self.title = readableTitle(title, url: url)
@@ -138,11 +158,12 @@ final class Narrator: ObservableObject {
         sourceChars = ex.chars
         applyPronunciations()
         store.setNext(url: url, next: nextUrl)
+        note("Page: \(display.count) sentences, \(sectionStarts.count) sections, language \(language ?? "-")")
+        placeGuessed = false
         index = min(startAt ?? savedPlace(for: url), max(0, display.count - 1))
         // A sleep timer's fade that runs over a chapter's end goes back to a
         // place in the new chapter, not to the old one's sentence number.
         if fadeFrom != nil { fadeFrom = index }
-        note("Page: \(display.count) sentences, \(sectionStarts.count) sections, language \(language ?? "-")")
         loadArtwork()
         updateNowPlaying()
     }
@@ -156,8 +177,19 @@ final class Narrator: ObservableObject {
     /// The saved place on [url]'s history entry, found again by its text.
     private func savedPlace(for url: String) -> Int {
         guard let p = store.page(for: url), p.position > 0 else { return 0 }
-        return Int(TextCore.shared.locate(index: Int32(p.position), anchor: p.anchor,
-                                          sentenceCount: Int32(p.sentenceCount), sentences: display))
+        let at = max(0, Int(TextCore.shared.locate(index: Int32(p.position), anchor: p.anchor,
+                                                   sentenceCount: Int32(p.sentenceCount), sentences: display)))
+        // In the log with its numbers: a place that comes back wrong is either
+        // one that was saved wrong or one that was not found again, and only
+        // this line can say which.
+        let saved = "saved \(p.position + 1) of \(p.sentenceCount)"
+        if at < display.count, p.anchor.isEmpty || TextCore.shared.anchor(sentence: display[at]) == p.anchor {
+            note("Place: \(saved), found at \(at + 1)")
+        } else {
+            placeGuessed = true
+            note("Place: \(saved), its sentence is not in this text: guessed \(min(at, max(0, display.count - 1)) + 1)")
+        }
+        return at
     }
 
     /// The pronunciation list over the page's sentences.
@@ -187,10 +219,14 @@ final class Narrator: ObservableObject {
     /// Plays from [from], or from the current place. [resume] is the Play
     /// button's: after a long break it starts a couple of sentences back, as on
     /// Android. Taps, skips, the scrubber and chapters pass false.
-    func play(from: Int? = nil, resume: Bool = false) {
+    ///
+    /// [cause] is what asked for a jump, for the log: a place that moved has to
+    /// be traceable to the finger, the button or the timer that moved it.
+    func play(from: Int? = nil, resume: Bool = false, by cause: String? = nil) {
         guard !spoken.isEmpty else { return }
         activateSession()
         var start = min(from ?? index, spoken.count - 1)
+        if from != nil, let cause, start != index { note("Jump: \(index + 1) to \(start + 1), \(cause)") }
         // A jump made during the sleep timer's fade is where the fade now began:
         // the timer must not undo it when it stops the reading.
         if from != nil, fadeFrom != nil { fadeFrom = start }
@@ -220,7 +256,7 @@ final class Narrator: ObservableObject {
             KokoroVoices.shared.prepare()
             who = "Kokoro \(name)" + (KokoroVoices.shared.isUsable ? "" : ", not ready") + "; behind it \(who)"
         }
-        note("Voice: \(who), text looks \(detectedLanguage ?? "-"), speed \(store.speechRate)")
+        note("Reading from \(start + 1). Voice: \(who), text looks \(detectedLanguage ?? "-"), speed \(store.speechRate)")
         let texts = voiced.count == spoken.count ? voiced : spoken
         let headings = Set(sectionStarts)
         let items = texts.indices.map { SpeechItem(text: texts[$0], pauseBefore: headings.contains($0)) }
@@ -244,7 +280,10 @@ final class Narrator: ObservableObject {
     func toggle() { isPlaying ? pause() : play(resume: true) }
 
     func stop() {
-        if isPlaying { persist(index) }
+        if isPlaying {
+            persist(index)
+            note("Stopped at \(index + 1)")
+        }
         isPlaying = false
         speech.stop()
         store.flush()
@@ -320,35 +359,37 @@ final class Narrator: ObservableObject {
         pause()
         // Back to where the fade began: the last half minute was heard half
         // asleep, if at all. Also the start of that sentence, not its middle.
-        seek(to: from ?? index)
+        seek(to: from ?? index, by: "the sleep timer")
     }
 
-    func skipSentence(_ delta: Int) {
+    func skipSentence(_ delta: Int, by cause: String) {
         guard !display.isEmpty else { return }
-        seek(to: index + delta)
+        seek(to: index + delta, by: cause)
     }
 
     /// The next or previous section; a plain sentence skip on a page without
     /// headings, so the gesture never feels dead. Backwards from inside a section
     /// goes to its start, as on Android.
-    func skipSection(_ forward: Bool) {
+    func skipSection(_ forward: Bool, by cause: String) {
         guard !display.isEmpty else { return }
-        if sectionStarts.isEmpty { return skipSentence(forward ? 1 : -1) }
+        if sectionStarts.isEmpty { return skipSentence(forward ? 1 : -1, by: cause) }
         if forward {
             guard let next = sectionStarts.first(where: { $0 > index }) else { return }
-            seek(to: next)
+            seek(to: next, by: cause + ", next section")
         } else {
-            seek(to: sectionStarts.last(where: { $0 < index }) ?? 0)
+            seek(to: sectionStarts.last(where: { $0 < index }) ?? 0, by: cause + ", previous section")
         }
     }
 
-    /// Moves to sentence [i]; keeps playing if it was.
-    func seek(to i: Int) {
+    /// Moves to sentence [i]; keeps playing if it was. [cause] as for [play].
+    func seek(to i: Int, by cause: String) {
         guard !display.isEmpty else { return }
         let target = min(max(i, 0), display.count - 1)
         if isPlaying {
-            play(from: target)
+            play(from: target, by: cause)
         } else {
+            if target != index { note("Jump: \(index + 1) to \(target + 1), \(cause)") }
+            placeGuessed = false
             speech.invalidate()
             index = target
             persist(target)
@@ -371,6 +412,7 @@ final class Narrator: ObservableObject {
 
     private func sentenceStarted(_ i: Int) {
         DebugLog.write("sentence \(i + 1)")
+        placeGuessed = false
         index = i
         persist(i)
         updateNowPlaying()
@@ -426,7 +468,8 @@ final class Narrator: ObservableObject {
 
     private func adoptChapter(url: String, title: String, extraction: Extraction) {
         guard isPlaying else { return }
-        note("Next chapter: \(url)")
+        // Not its address: the log is kept in a file now, and copied out of the app.
+        note("Next chapter found")
         let asleep = sleep == .endOfPage
         isPlaying = false
         if let old = pageUrl { store.markDone(url: old) }
@@ -500,7 +543,7 @@ final class Narrator: ObservableObject {
     private func interrupted(_ type: AVAudioSession.InterruptionType?, _ options: AVAudioSession.InterruptionOptions) {
         switch type {
         case .began?:
-            note("Interrupted")
+            note(isPlaying ? "Interrupted at \(index + 1)" : "Interrupted")
             speech.invalidate()
             if isPlaying {
                 isPlaying = false
@@ -538,44 +581,41 @@ final class Narrator: ObservableObject {
 
     private func setUpRemoteCommands() {
         let c = MPRemoteCommandCenter.shared()
-        c.playCommand.addTarget(handler: Narrator.command(self) { $0.play(resume: true) })
-        c.pauseCommand.addTarget(handler: Narrator.command(self) { $0.pause() })
-        c.togglePlayPauseCommand.addTarget(handler: Narrator.command(self) { $0.toggle() })
+        // Each is in the log by name: these come from the lock screen, a
+        // headphone's button, a car or a watch, with nothing on the screen to show
+        // for it, and two of them move the place.
+        c.playCommand.addTarget(handler: Narrator.command(self, "play") { $0.play(resume: true) })
+        c.pauseCommand.addTarget(handler: Narrator.command(self, "pause") { $0.pause() })
+        c.togglePlayPauseCommand.addTarget(handler: Narrator.command(self, "play or pause") { $0.toggle() })
         // Next/previous are a section, as headphone buttons are on Android; on a
         // page without headings, a sentence.
-        c.nextTrackCommand.addTarget(handler: Narrator.command(self) { $0.skipSection(true) })
-        c.previousTrackCommand.addTarget(handler: Narrator.command(self) { $0.skipSection(false) })
-        c.changePlaybackPositionCommand.addTarget(handler: Narrator.positionCommand(self))
+        c.nextTrackCommand.addTarget(handler: Narrator.command(self, "next") {
+            $0.skipSection(true, by: Narrator.remote)
+        })
+        c.previousTrackCommand.addTarget(handler: Narrator.command(self, "previous") {
+            $0.skipSection(false, by: Narrator.remote)
+        })
+        // The lock screen's progress bar shows how far the reading is and can't be
+        // dragged (1.9). As a slider it moved the place by minutes at the brush of
+        // a thumb on a phone being woken or pocketed, on a screen where nothing
+        // says so afterwards; and it was never a good way to find a sentence. The
+        // slider in the app is.
+        c.changePlaybackPositionCommand.isEnabled = false
     }
+
+    private static let remote = "the lock screen or headphones"
 
     nonisolated private static func command(
-        _ narrator: Narrator, _ action: @escaping @MainActor (Narrator) -> Void
+        _ narrator: Narrator, _ name: String, _ action: @escaping @MainActor (Narrator) -> Void
     ) -> (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus {
         return { [weak narrator] _ in
-            SpeechPlayer.onMain { if let narrator { action(narrator) } }
+            SpeechPlayer.onMain {
+                guard let narrator else { return }
+                narrator.note("Lock screen or headphones: \(name)")
+                action(narrator)
+            }
             return .success
         }
-    }
-
-    nonisolated private static func positionCommand(
-        _ narrator: Narrator
-    ) -> (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus {
-        return { [weak narrator] event in
-            guard let e = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
-            let ms = Int64(e.positionTime * 1000)
-            SpeechPlayer.onMain { narrator?.seek(toMs: ms) }
-            return .success
-        }
-    }
-
-    /// The lock screen's scrubber is on the estimated timeline: find the sentence.
-    private func seek(toMs ms: Int64) {
-        var sum: Int64 = 0
-        for (i, d) in durationsMs.enumerated() {
-            if sum + d > ms { return seek(to: i) }
-            sum += d
-        }
-        seek(to: durationsMs.count - 1)
     }
 
     /// After a setting that changes what the system's player shows.
@@ -660,8 +700,10 @@ final class Narrator: ObservableObject {
 
     func note(_ message: String) {
         DebugLog.write(message)
-        log.append("\(Self.clock.string(from: Date())) \(message)")
+        let line = "\(Self.clock.string(from: Date())) \(message)"
+        log.append(line)
         if log.count > 400 { log.removeFirst(log.count - 400) }
+        Journal.append(line)
     }
 }
 
@@ -674,6 +716,58 @@ enum SleepChoice: Hashable {
 
     /// What the menu offers.
     static let choices: [SleepChoice] = [.off, .minutes(15), .minutes(30), .minutes(45), .minutes(60), .endOfPage]
+}
+
+/// The diagnostics log, kept over the app's restarts.
+///
+/// It used to live in memory only, and the things it is wanted for are mostly
+/// things that happened before iOS ended the app: a reading place that came back
+/// wrong after a long pause could not be explained, since the lines that would
+/// have said how were gone with the run that wrote them (1.9). Every line is
+/// added to a file as it is written, and the last few hundred are read back at
+/// the next start, above that run's own.
+///
+/// The lines carry sentence numbers and counts, never a page's address or title.
+enum Journal {
+    private static let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("diagnostics.txt")
+    /// Off the main thread: a line is written at moments when the voice is about
+    /// to start or stop.
+    private static let queue = DispatchQueue(label: "fi.paso.pagevox.journal", qos: .utility)
+    private static let kept = 300
+
+    /// The last lines of the runs before this one. Cuts the file down to them.
+    static func earlier() -> [String] {
+        queue.sync { () -> [String] in
+            guard let text = try? String(contentsOf: file, encoding: .utf8) else { return [] }
+            let lines = Array(text.split(separator: "\n").map(String.init).suffix(kept))
+            write(Data((lines.joined(separator: "\n") + (lines.isEmpty ? "" : "\n")).utf8))
+            return lines
+        }
+    }
+
+    static func append(_ line: String) {
+        queue.async {
+            let data = Data((line + "\n").utf8)
+            guard let handle = try? FileHandle(forWritingTo: file) else { return write(data) }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+            try? handle.close()
+        }
+    }
+
+    /// The whole file anew. Readable with the phone locked, which is when most of
+    /// it is written, and kept out of the phone's backups.
+    private static func write(_ data: Data) {
+        var target = file
+        try? FileManager.default.createDirectory(at: target.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        guard (try? data.write(to: target, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil
+        else { return }
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? target.setResourceValues(values)
+    }
 }
 
 /// For the reading test in the simulator (ios/tools/pictures.sh): what happened,

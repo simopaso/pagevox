@@ -457,7 +457,7 @@ struct ContentsView: View {
                     List {
                         ForEach(Array(n.sectionStarts.enumerated()), id: \.offset) { i, start in
                             Button {
-                                n.play(from: start)
+                                n.play(from: start, by: "the contents list")
                                 if !inPanel { model.showContents = false }
                             } label: {
                                 Text(i < n.sectionTitles.count ? n.sectionTitles[i] : "")

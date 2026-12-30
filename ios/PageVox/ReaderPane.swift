@@ -65,7 +65,7 @@ private struct ReadingText: View {
                         ForEach(Array(n.display.enumerated()), id: \.offset) { i, sentence in
                             SentenceRow(text: sentence, heading: headings.contains(i), current: i == n.index)
                                 .id(i)
-                                .onTapGesture { n.play(from: i) }
+                                .onTapGesture { n.play(from: i, by: "a tap in the text side") }
                         }
                     }
                     .padding(.horizontal, 18)

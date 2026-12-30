@@ -102,13 +102,23 @@ final class AppModel: ObservableObject {
         // For the pictures (ios/tools/pictures.sh): "-show library", "-prepare YES".
         let demo = UserDefaults.standard
         DebugLog.reset()
-        if demo.bool(forKey: "play") {
+        // "-playAfter 14": Play that many seconds in, for a page that has to be
+        // looked at first. "-pauseAfter 25": the pause button, that long in.
+        let playAfter = demo.integer(forKey: "playAfter")
+        if demo.bool(forKey: "play") || playAfter > 0 {
             Task {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                try? await Task.sleep(nanoseconds: UInt64(max(playAfter, 2)) * 1_000_000_000)
                 // The Play button's own path: it waits for a page that a slow
                 // build machine is still starting, where reading the page here
                 // directly gave up and the test read nothing.
                 await startReading()
+            }
+        }
+        let pauseAfter = demo.integer(forKey: "pauseAfter")
+        if pauseAfter > 0 {
+            Task {
+                try? await Task.sleep(nanoseconds: UInt64(pauseAfter) * 1_000_000_000)
+                narrator.pause()
             }
         }
         switch demo.string(forKey: "show") {
@@ -123,7 +133,10 @@ final class AppModel: ObservableObject {
             Task {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 await readShownPage(quiet: false)
-                narrator.seek(to: 6)
+                // "-seekTo 280": a place far into a long page, for the tests of
+                // what becomes of it over a restart.
+                let to = demo.integer(forKey: "seekTo")
+                narrator.seek(to: to > 0 ? to : 6, by: "a test")
             }
         }
         #endif
@@ -295,12 +308,19 @@ final class AppModel: ObservableObject {
     /// while its scripts have yet to put most of it in place, and Play would then
     /// read the stub for good. The place is kept: it is saved with its sentence's
     /// text and found again by it.
+    ///
+    /// Any change at all is enough when the saved place was not found in the
+    /// text as it was read (Narrator.placeGuessed). The sentence it stood on may
+    /// be among what has arrived since, and reading on from the guess instead
+    /// saves the guess over the real place: minutes of a chapter back, for a page
+    /// that came in a tenth short (1.9).
     private func rereadIfGrown() async {
         let url = page.url
         guard !page.navigationPending, !busy, let now = await page.extractNow(),
-              page.url == url, narrator.isReading(url), !narrator.isPlaying,
-              now.chars > narrator.sourceChars + narrator.sourceChars / 5 + 200 else { return }
-        narrator.note("The page has more text than when it was read (\(narrator.sourceChars) to \(now.chars) characters): read again")
+              page.url == url, narrator.isReading(url), !narrator.isPlaying else { return }
+        let grown = now.chars > narrator.sourceChars + narrator.sourceChars / 5 + 200
+        guard grown || (narrator.placeGuessed && now.chars != narrator.sourceChars) else { return }
+        narrator.note("The page's text is not what it was when it was read (\(narrator.sourceChars) to \(now.chars) characters): read again")
         narrator.setPage(url: url, title: page.title, extraction: now)
         highlightCurrent()
     }
@@ -339,7 +359,7 @@ final class AppModel: ObservableObject {
                 guard await readShownPage(quiet: false) else { return }
             }
             let i = findSentenceIndex(text, in: narrator.display)
-            if i >= 0 { narrator.play(from: i) }
+            if i >= 0 { narrator.play(from: i, by: "a tap on the page") }
         }
     }
 
@@ -352,6 +372,11 @@ final class AppModel: ObservableObject {
     func sceneChanged(_ phase: ScenePhase) {
         let active = phase == .active
         appActive = active
+        // In the log: what happened to the reading place is asked about "after
+        // a while away", and these two lines say when that was.
+        if (phase == .background) != inBackground {
+            narrator.note(phase == .background ? "App left the screen" : "App back on the screen")
+        }
         inBackground = phase == .background
         if !active {
             // Also on the way back to the screen (background, inactive, active):
@@ -383,7 +408,8 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func seek(to i: Int) { narrator.seek(to: i) }
+    /// The slider's.
+    func seek(to i: Int) { narrator.seek(to: i, by: "the slider") }
 
     // MARK: - Bookmarks
 

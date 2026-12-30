@@ -196,13 +196,13 @@ private struct SkipButton: View {
         Menu {
             Button(L(forward ? "next_section" : "previous_section"),
                    systemImage: forward ? "forward.end.fill" : "backward.end.fill") {
-                model.narrator.skipSection(forward)
+                model.narrator.skipSection(forward, by: "the skip button")
             }
         } label: {
             Label(L(forward ? "next_sentence" : "previous_sentence"),
                   systemImage: forward ? "forward.fill" : "backward.fill")
         } primaryAction: {
-            model.narrator.skipSentence(forward ? 1 : -1)
+            model.narrator.skipSentence(forward ? 1 : -1, by: "the skip button")
         }
     }
 }

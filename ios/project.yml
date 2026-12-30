@@ -20,8 +20,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.8"
-    CURRENT_PROJECT_VERSION: "14"
+    MARKETING_VERSION: "1.9"
+    CURRENT_PROJECT_VERSION: "15"
     # Built unsigned: the free Apple ID signs it on the PC when it's installed.
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_REQUIRED: "NO"

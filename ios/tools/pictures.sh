@@ -236,6 +236,46 @@ HTML
   sleep 4
   shot "$WAY-light-back-again"
   echo "--- Back, after the app was ended"; applog 40 | grep -iE "history|cookie"
+  # Does the reading place outlast the app, also on a page that comes back short?
+  # A page of 300 one-sentence paragraphs, the place put at sentence 281. Then the
+  # app is ended, and the page comes back with its last 30 paragraphs arriving nine
+  # seconds late: the place is looked for before they are there and can only be
+  # guessed (about 253). Play, pressed after they have arrived, has to look again
+  # and read from 281 or a couple before it, never from the guess. It is paused,
+  # the app is ended once more, and the place it opens with has to be the one the
+  # pause line named. All of it is in the log's "Place", "Reading from" and
+  # "Paused" lines.
+  long() { # paragraphs there at once, paragraphs that arrive late
+    {
+      echo '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+      echo '<title>Long</title><body style="font: 20px -apple-system; padding: 60px 24px">'
+      for i in $(seq 1 "$1"); do echo "<p>Sentence number $i of the long page stands here on its own.</p>"; done
+      if [ "$2" -gt 0 ]; then
+        echo "<script>setTimeout(function () { for (var i = $(($1 + 1)); i <= $(($1 + $2)); i++) {"
+        echo "  var p = document.createElement('p');"
+        echo "  p.textContent = 'Sentence number ' + i + ' of the long page stands here on its own.';"
+        echo "  document.body.appendChild(p); } }, 9000);</script>"
+      fi
+    } > "$RUNNER_TEMP/site/long.html"
+  }
+  LONG="http://127.0.0.1:8765/long.html"
+  placelog() { applog 80 | grep -iE "page|place|jump|reading from|resumed|paused|back to|sentence 2"; }
+  long 300 0
+  xcrun simctl launch --terminate-running-process "$DUO" $APP -lastUrl "$LONG" -prepare YES -seekTo 280 > /dev/null
+  sleep 10
+  echo "--- place: put at 281 of 300"; placelog
+  sleep 1
+  long 270 30
+  xcrun simctl launch --terminate-running-process "$DUO" $APP -lastUrl "$LONG" -playAfter 20 -pauseAfter 38 > /dev/null
+  sleep 44
+  echo "--- place: after the app was ended, on a page that came back short"; placelog
+  long 300 0
+  xcrun simctl launch --terminate-running-process "$DUO" $APP -lastUrl "$LONG" > /dev/null
+  sleep 10
+  echo "--- place: after the app was ended again"; placelog
+  # The log itself is kept over the app's restarts: the runs above are all in it.
+  echo "--- the kept log"
+  tail -30 "$(xcrun simctl get_app_container "$DUO" $APP data)/Library/Application Support/diagnostics.txt" 2>&1
   kill $SITE
 fi
 # Opening the phone with the app running: the layout changes from one side to two

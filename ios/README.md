@@ -53,6 +53,14 @@ there is no App Store release, and it is installed with a free Apple ID.
   (`interactionState`) is written to a file when the app leaves the screen and
   put back at launch, when the app opens the page that list ends on. "Clear
   history" removes the file.
+- **A reading place that can be traced.** The lock screen's progress bar can't
+  be dragged: as a slider it moved the place by minutes when a thumb brushed it
+  on a phone being woken. The diagnostics log (Settings) is kept over the app's
+  restarts in a file and names what moved the place: every jump with its cause
+  (the slider, a tap, a skip, a headphone button), and for a page with a saved
+  place, the place as saved and where it was found again. A saved place whose
+  sentence is not in the text as first read is only a guess, and Play reads
+  the page again before going by it.
 - **A pronunciation list.** Settings holds "say this as that" for names and
   words a voice gets wrong. It changes only the text handed to the voice (the
   matching rules are in `shared/.../Pronunciation.kt`, unit-tested), so the
